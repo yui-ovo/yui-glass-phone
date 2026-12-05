@@ -8,7 +8,7 @@ export function assemblePhonePrompt(context,history,id,config,catalog,preset){
  const prompt=buildPrompt(context,history,id,config.historyCount,config.prompt,config.frontPrompt,preset);
  prompt.push({role:'system',content:ACTION_PROTOCOL});
  prompt.push({role:'user',content:JSON.stringify({availableStickers:catalog.map(({id,description,category})=>({id,description,category})),pendingTransfers:history.messages.filter(m=>m.conversationId===conversationId(id)&&kindOf(m)==='transfer'&&m.transfer.state==='pending'&&m.sender.kind==='self').map(m=>({messageId:m.messageId,...m.transfer}))})});
- if(JSON.stringify(prompt).length>180000)throw Error('本次请求过长（上限 18 万字符），请关闭部分预设文字条目，或减少参考资料与聊天历史');return prompt;
+ return prompt;
 }
 export async function previewPhonePrompt(win,profiles,id,preset,signal){
  const session=await profiles.load(signal),person=session.book.people.find(p=>p.id===id&&p.relation.friend&&!p.deletedAt);

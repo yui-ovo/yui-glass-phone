@@ -1,6 +1,7 @@
 import {clone,sameJson} from './contacts.js';
 import {readConfig} from './ai.js';
 import {readPresets,savePresets,copyPreset,textBlock,moveBlock,exportPreset,importPreset,validatePreset,FIXED_BLOCKS,MAX_BLOCK_TEXT,MAX_PRESET_BLOCKS} from './presets.js';
+import {countTokens,tokenLabel} from './token-count.js';
 import {previewPhonePrompt} from './reply-prompt.js';
 export function presetSettings({win,profiles,base,el,button}){
  const {wrap,scroll}=base('聊天预设','settings');wrap.classList.add('preset-manager');
@@ -13,6 +14,31 @@ export function presetSettings({win,profiles,base,el,button}){
  const bar=wrap.querySelector('.toolbar'),title=bar.querySelector('h1'),originalBack=bar.firstElementChild;
  const back=button('‹',()=>{ticket++;controller?.abort();busy=false;status.textContent=!sameJson(draft,baseline)?'有修改未保存':'仅用于手机聊天';if(mode==='preview'){mode='edit';render(true);}else if(mode==='edit'){mode='list';query='';render(true);}else originalBack.click();},'preset-back');back.setAttribute('aria-label','返回');originalBack.replaceWith(back);
  const save=button('保存',()=>safe(()=>{if(busy)throw Error('请等待当前操作完成');const result=savePresets(win,draft,savedRaw);draft=result.library;savedRaw=result.raw;baseline=clone(draft);status.textContent='预设设置已保存在本机';render();}),'preset-save');save.setAttribute('aria-label','保存预设设置');bar.lastElementChild.replaceWith(save);
+ const tokenJobs=new Map();
+ function stopCounts(){
+  for(const {timer,abort} of tokenJobs.values()){win.clearTimeout(timer);abort.abort();}
+  tokenJobs.clear();
+ }
+ function showCounts(node, groups){
+  const previous=tokenJobs.get(node);
+  if(previous){win.clearTimeout(previous.timer);previous.abort.abort();}
+  node.textContent='正在估算 tokens…';
+  const abort=new AbortController();
+  const timer=win.setTimeout(async()=>{
+   if(!active||!node.isConnected){tokenJobs.delete(node);return;}
+   try{
+    const model=readConfig(win).model;
+    const values=await Promise.all(groups.map(async ([label,messages])=>label+tokenLabel(await countTokens(win,messages,model,abort.signal))));
+    if(!abort.signal.aborted && node.isConnected)node.textContent=values.join(' · ');
+   }catch{if(!abort.signal.aborted)node.textContent='暂时无法估算 tokens';}
+   finally{if(tokenJobs.get(node)?.abort===abort)tokenJobs.delete(node);}
+  },250);
+  tokenJobs.set(node,{timer,abort});
+ }
+ function presetCounts(node,blocks,totalLabel='全部 '){
+  const messages=items=>items.filter(b=>b.content.trim()).map(({role,content})=>({role,content}));
+  showCounts(node,[[totalLabel,messages(blocks)],['开启 ',messages(blocks.filter(b=>b.enabled))]]);
+ }
  const current=()=>draft.presets.find(p=>p.id===viewId);
  const safe=fn=>{try{fn();}catch(e){status.textContent=e.message;}};
  const changed=()=>{ticket++;controller?.abort();busy=false;preview.replaceChildren();status.textContent='有修改未保存';save.classList.add('is-dirty');};
@@ -37,7 +63,8 @@ export function presetSettings({win,profiles,base,el,button}){
   const info=el('details','profile-trace');
   info.append(el('summary','','导入说明'));
   for(const line of result.report)info.append(el('p','profile-help',line));
-  importBox.append(caption,tools);
+  const importTokens=el('p','preset-caption');
+  importBox.append(caption,importTokens,tools);
   const check=el('details','profile-trace');check.append(el('summary','',`兼容详情 · ${result.preset.unsupported.length} 项`));for(const line of result.preset.unsupported)check.append(el('p','profile-help',line));info.append(check);
   const texts=el('details','profile-trace');
   texts.append(el('summary','',`逐条选择 · ${blocks.length} 条文字`));
@@ -55,6 +82,7 @@ export function presetSettings({win,profiles,base,el,button}){
   function updateCount(){
    const enabled=blocks.filter(b=>picked.has(b.id)&&b.enabled&&b.content.trim());
    caption.textContent=`已选 ${picked.size}/${blocks.length} 条 · 开启 ${enabled.length} 条 · 开启文字 ${enabled.reduce((n,b)=>n+b.content.length,0)} 字符`;
+   presetCounts(importTokens,blocks.filter(b=>picked.has(b.id)),'已选合计 ');
    confirm.disabled=blocks.length>0&&!picked.size;
   }
   updateCount();
@@ -92,6 +120,7 @@ export function presetSettings({win,profiles,base,el,button}){
   more.panel.append(manage);
   const searchFrame=el('div','preset-search'),search=el('input');search.type='search';search.placeholder='搜索条目名称或内容';search.setAttribute('aria-label',search.placeholder);search.value=query;searchFrame.append(search);content.append(searchFrame);
   const caption=el('p','preset-caption',locked?'内置只读 · 在 ⋯ 中复制后编辑':`${p.blocks.length} 条文字 · 点条目编辑，开关直接生效于草稿`);content.append(caption);
+  const tokens=el('p','preset-caption preset-tokens');content.append(tokens);presetCounts(tokens,p.blocks);
   const rows=el('div','preset-rows'),empty=el('p','preset-caption','没有匹配的条目');content.append(rows,empty);
   function filter(){let count=0;for(const row of rows.children){const b=p.blocks.find(b=>b.id===row.dataset.blockId);row.hidden=!(b.name+'\n'+b.content).toLocaleLowerCase().includes(query.toLocaleLowerCase());if(!row.hidden)count++;}empty.hidden=count>0;}
   search.oninput=()=>{query=search.value;filter();};
@@ -99,12 +128,12 @@ export function presetSettings({win,profiles,base,el,button}){
    const row=el('details','preset-block');row.dataset.blockId=b.id;row.open=opened===b.id;
    const summary=el('summary','preset-row-head'),copy=el('span','preset-row-copy'),name=el('strong','',b.name),meta=el('small','',`${b.role} · ${b.content.length} 字符`);copy.append(name,meta);
    const label=el('label','preset-switch'),check=el('input');check.type='checkbox';check.checked=b.enabled;check.disabled=locked;check.setAttribute('aria-label','启用条目：'+b.name);label.append(check,el('span','preset-switch-track'));label.onclick=e=>e.stopPropagation();
-   check.onchange=()=>{b.enabled=check.checked;changed();row.classList.toggle('is-off',!b.enabled);};row.classList.toggle('is-off',!b.enabled);
+   check.onchange=()=>{b.enabled=check.checked;changed();presetCounts(tokens,p.blocks);row.classList.toggle('is-off',!b.enabled);};row.classList.toggle('is-off',!b.enabled);
    summary.append(el('span','preset-row-dot'),copy,label);row.append(summary);
    const body=el('div','preset-block-body'),line=el('div','preset-field-line');
    field(line,'条目名称',b.name,v=>{b.name=v;name.textContent=v;check.setAttribute('aria-label','启用条目：'+v);}).disabled=locked;
-   const roleLabel=el('label','profile-label','角色'),role=el('select','preset-select');role.setAttribute('aria-label','条目角色');for(const key of ['system','user','assistant']){const o=el('option','',({system:'系统',user:'用户',assistant:'角色'})[key]);o.value=key;role.append(o);}role.value=b.role;role.disabled=locked;role.onchange=()=>{b.role=role.value;meta.textContent=`${b.role} · ${b.content.length} 字符`;changed();};roleLabel.append(role);line.append(roleLabel);body.append(line);
-   field(body,'条目内容',b.content,v=>{b.content=v;meta.textContent=`${b.role} · ${v.length} 字符`;},'textarea').disabled=locked;
+   const roleLabel=el('label','profile-label','角色'),role=el('select','preset-select');role.setAttribute('aria-label','条目角色');for(const key of ['system','user','assistant']){const o=el('option','',({system:'系统',user:'用户',assistant:'角色'})[key]);o.value=key;role.append(o);}role.value=b.role;role.disabled=locked;role.onchange=()=>{b.role=role.value;presetCounts(tokens,p.blocks);meta.textContent=`${b.role} · ${b.content.length} 字符`;changed();};roleLabel.append(role);line.append(roleLabel);body.append(line);
+   field(body,'条目内容',b.content,v=>{b.content=v;presetCounts(tokens,p.blocks);meta.textContent=`${b.role} · ${v.length} 字符`;},'textarea').disabled=locked;
    const actions=el('div','preset-actions');for(const [label,delta] of [['上移',-1],['下移',1]]){const btn=small(label,()=>safe(()=>{moveBlock(p,b.id,delta);changed();render();}));btn.disabled=locked||index+delta<0||index+delta>=p.blocks.length;actions.append(btn);}
    const remove=small('删除',()=>{if(!win.confirm('删除这个提示词条目？'))return;p.blocks=p.blocks.filter(x=>x.id!==b.id);changed();render();},'删除条目','danger');remove.disabled=locked;actions.append(remove);body.append(actions);row.append(body);rows.append(row);
    row.addEventListener('toggle',()=>{if(!row.isConnected)return;if(row.open){opened=b.id;for(const other of rows.children)if(other!==row)other.open=false;}else if(opened===b.id)opened='';});
@@ -116,7 +145,7 @@ export function presetSettings({win,profiles,base,el,button}){
  const friends=el('select','preset-select');friends.setAttribute('aria-label','预览好友');
  function renderPreview(){content.append(el('p','preset-caption','使用当前预设草稿和好友资料，只预览，不调用 AI。'),friends,small('读取当前存档好友',()=>void loadFriends()),small('预览发送内容',()=>void showPreview()),preview);}
  async function loadFriends(){if(busy)return;const mark=++ticket;controller?.abort();controller=new AbortController();busy=true;try{const session=await profiles.load(controller.signal);profiles.assertSession(session,controller.signal);if(!active||mark!==ticket)return;friends.replaceChildren();const placeholder=el('option','','请选择好友');placeholder.value='';friends.append(placeholder);for(const p of session.book.people.filter(x=>x.relation.friend&&!x.deletedAt)){const o=el('option','',p.remark||p.name);o.value=p.id;friends.append(o);}status.textContent='好友列表已读取';}catch(e){if(active&&mark===ticket)status.textContent=e.message;}finally{if(mark===ticket)busy=false;}}
- async function showPreview(){if(busy)return;const mark=++ticket;controller?.abort();controller=new AbortController();busy=true;preview.replaceChildren();try{validatePreset(current());const messages=await previewPhonePrompt(win,profiles,friends.value,clone(current()),controller.signal);if(!active||mark!==ticket)return;for(const [i,m] of messages.entries()){const section=el('details','profile-trace');section.append(el('summary','',`${i+1}. ${m.role} · ${m.content.length} 字符`),el('p','profile-material',m.content));preview.append(section);}status.textContent=`已预览 ${messages.length} 条请求消息，没有发送给 AI`;}catch(e){if(active&&mark===ticket)status.textContent=e.message;}finally{if(mark===ticket)busy=false;}}
+ async function showPreview(){if(busy)return;const mark=++ticket;controller?.abort();controller=new AbortController();busy=true;preview.replaceChildren();try{validatePreset(current());const messages=await previewPhonePrompt(win,profiles,friends.value,clone(current()),controller.signal);if(!active||mark!==ticket)return;const total=el('p','preset-caption');preview.append(total);showCounts(total,[['整次输入 ',messages]]);for(const [i,m] of messages.entries()){const section=el('details','profile-trace');section.append(el('summary','',`${i+1}. ${m.role} · ${m.content.length} 字符`),el('p','profile-material',m.content));preview.append(section);}status.textContent=`已预览 ${messages.length} 条请求消息，没有发送给 AI`;}catch(e){if(active&&mark===ticket)status.textContent=e.message;}finally{if(mark===ticket)busy=false;}}
  render();
- return {wrap,editor:{saving:()=>false,dirty:()=>busy||!!importBox.childElementCount||!sameJson(draft,baseline),suspend(){controller?.abort();},dispose(){active=false;ticket++;controller?.abort();}}};
+ return {wrap,editor:{saving:()=>false,dirty:()=>busy||!!importBox.childElementCount||!sameJson(draft,baseline),suspend(){controller?.abort();},dispose(){active=false;ticket++;controller?.abort();stopCounts();}}};
 }

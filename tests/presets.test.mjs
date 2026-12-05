@@ -63,8 +63,9 @@ test('large online presets can be imported, edited, saved and exported at the sa
  assert.throws(()=>importPreset(JSON.stringify({...external,blocks:Array(257).fill(markers[0])})),/257.*256/);
  assert.throws(()=>importPreset(JSON.stringify({...external,blocks:[{...blocks[0],content:'文'.repeat(60001)}]})),/60000/);
 });
-test('larger preset storage still stops over-limit requests and does not truncate text',()=>{
+test('large requests reach the model intact and preset storage keeps its distinct limit',()=>{
  const p=copyPreset(builtinPreset());p.blocks=Array.from({length:20},()=>textBlock('正文','字'.repeat(10000)));const library=createLibrary();library.presets.push(p);validateLibrary(library);
- assert.throws(()=>assemblePhonePrompt({character:{name:'人物'},user:{name:'用户'}},newHistory('a'),'p',defaultConfig(),[],p),/过长/);
+ const messages=assemblePhonePrompt({character:{name:'人物'},user:{name:'用户'}},newHistory('a'),'p',defaultConfig(),[],p);
+ assert.equal(messages.filter(m=>m.content==='字'.repeat(10000)).length,20);
  p.blocks.push(...Array.from({length:30},()=>textBlock('关闭','字'.repeat(10000))));p.blocks[0].content+='字';assert.throws(()=>validateLibrary(library),/50 万/);assert.equal(p.blocks[0].content.length,10001);
 });

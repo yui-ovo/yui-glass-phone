@@ -74,6 +74,15 @@ export async function apiRequest(win, value, kind, messages, signal) {
     let response;
     try { response = await win.fetch(`${config.baseUrl}/${kind === 'models' ? 'models' : 'chat/completions'}`, options); }
     catch { throw Error(controller.signal.aborted ? (timedOut ? `请求超过 ${config.timeoutSeconds} 秒，已停止等待` : '已停止回复') : '连接失败，请检查地址、网络及接口是否允许浏览器跨域访问'); }
+    if (!response.ok && kind !== 'models') {
+      if (response.status === 413) throw Error('接口拒绝了请求大小，请减少开启的预设或参考资料');
+      if ([400,422].includes(response.status)) {
+        const detail = await response.json().catch(() => null);
+        const reason = [detail?.error?.code, detail?.error?.message, detail?.message].filter(x => typeof x === 'string').join(' ');
+        if (/context_length_exceeded|maximum context length|context window|too many (?:input )?tokens|input (?:is )?too long|上下文.{0,10}(?:超|长)/i.test(reason))
+          throw Error('模型接口报告上下文超限，请减少开启的预设或参考资料，或选择上下文更长的模型');
+      }
+    }
     if (!response.ok) throw Error(`API 返回 HTTP ${response.status}，请检查密钥、模型和接口地址`);
     if (!response.body?.getReader) throw Error('当前宿主无法安全读取 API 响应');
     const reader = response.body.getReader(), decoder = new TextDecoder(); let raw = '', size = 0;
@@ -136,7 +145,6 @@ export function buildPrompt(context, history, personId, historyCount, prompt = D
     ]:[]),
     { role: 'user', content: '请以人物身份发送下一次手机回复。' },
   ];
-  if (JSON.stringify(messages).length > 180000) throw Error('本次请求过长（上限 18 万字符），请先关闭部分预设文字条目，或减少世界书与聊天历史');
   return messages;
 }
 
