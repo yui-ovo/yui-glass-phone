@@ -47,7 +47,7 @@ test('viewpoint controls labels, sides and identity even after renaming a profil
 });
 
 test('worldbook produces a parsable thread with both participants explicit',()=>{
-  const book=JSON.parse(readFileSync(new URL('../extras/yui-inline-chat-worldbook.json',import.meta.url)));
+  const book=JSON.parse(readFileSync(new URL('../extras/灰玻璃小手机·正文气泡世界书.json',import.meta.url)));
   const example=/```yui-phone\n([\s\S]*?)\n```/.exec(book.entries[0].content)[1];
   const thread=parseInlineChat(example);
   assert.equal(thread.left,thread.messages[0].sender);
