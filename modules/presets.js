@@ -1,7 +1,10 @@
 import { clone, record, sameJson } from './contacts.js';
 export const PRESETS_KEY='yui-glass-phone.presets.v1';
 export const PRESETS_BACKUP_KEY=PRESETS_KEY+'.backup';
-export const MAX_PRESET_TEXT=200000;
+export const MAX_PRESET_BLOCKS=256;
+export const MAX_BLOCK_TEXT=60000;
+export const MAX_PRESET_TEXT=500000;
+const MAX_COMPATIBILITY_NOTES=MAX_PRESET_BLOCKS*2;
 const NAME_VARIABLE=/\{\{(user|char)\}\}/g;
 const unknownVariables=content=>/\{\{[^{}]+\}\}/.test(content.replace(NAME_VARIABLE,''));
 export const PRESET_STYLE='采用自然的手机聊天表达，少写旁白和动作描写。语气和回复长短符合人物性格，线上聊天习惯优先采用线上人设。';
@@ -20,10 +23,11 @@ export function createLibrary(legacy={}){
 }
 const text=(v,max,required=false)=>typeof v==='string'&&v.length<=max&&(!required||!!v.trim());
 export function validatePreset(p){
- if(!record(p)||!text(p.id,128,true)||!text(p.name,80,true)||!Array.isArray(p.blocks)||p.blocks.length>80||!Array.isArray(p.unsupported)||p.unsupported.length>100||!Array.isArray(p.attribution)||p.attribution.length>30)throw Error('预设格式不支持，未保存');
+ if(!record(p)||!text(p.id,128,true)||!text(p.name,80,true)||!Array.isArray(p.blocks)||!Array.isArray(p.unsupported)||p.unsupported.length>MAX_COMPATIBILITY_NOTES||!Array.isArray(p.attribution)||p.attribution.length>30)throw Error('预设格式不支持，未保存');
+ if(p.blocks.length>MAX_PRESET_BLOCKS)throw Error(`每个预设最多 ${MAX_PRESET_BLOCKS} 个文字条目`);
  const ids=new Set();let size=0;
- for(const b of p.blocks){if(!record(b)||!text(b.id,128,true)||ids.has(b.id)||b.type!=='text'||!text(b.name,100,true)||!text(b.content,12000)||!['system','user','assistant'].includes(b.role)||typeof b.enabled!=='boolean')throw Error('预设条目无效或 ID 重复');ids.add(b.id);size+=b.content.length;}
- if(size>MAX_PRESET_TEXT)throw Error('每个预设的文字总量最多 20 万字符（含关闭条目），未截断内容');
+ for(const b of p.blocks){if(!record(b)||!text(b.id,128,true)||ids.has(b.id)||b.type!=='text'||!text(b.name,100,true)||typeof b.content!=='string'||!['system','user','assistant'].includes(b.role)||typeof b.enabled!=='boolean')throw Error('预设条目无效或 ID 重复');if(b.content.length>MAX_BLOCK_TEXT)throw Error(`条目“${b.name}”超过 ${MAX_BLOCK_TEXT} 字符，未截断内容`);ids.add(b.id);size+=b.content.length;}
+ if(size>MAX_PRESET_TEXT)throw Error('每个预设的文字总量最多 50 万字符（含关闭条目），未截断内容');
  if(p.unsupported.some(x=>!text(x,500))||p.attribution.some(x=>!text(x,300)))throw Error('预设内容过长');
  return p;
 }
@@ -51,7 +55,8 @@ export function exportPreset(p){validatePreset(p);return JSON.stringify({yuiPhon
 export function importPreset(raw){
  if(typeof raw!=='string'||new TextEncoder().encode(raw).length>1000000)throw Error('预设文件最多 1 MB');
  let v;try{v=JSON.parse(raw.replace(/^\uFEFF/,''));}catch{throw Error('不是有效的预设 JSON');}
- if(!record(v)||!(v.yuiPhonePreset===1||v.__nuojijiChatPreset===true)||!text(v.name,80,true)||!Array.isArray(v.blocks)||v.blocks.length>100)throw Error('仅支持 Yui v1 或 nuopreset 条目格式；不能直接导入酒馆完整 API 预设');
+ if(!record(v)||!(v.yuiPhonePreset===1||v.__nuojijiChatPreset===true)||!text(v.name,80,true)||!Array.isArray(v.blocks))throw Error('仅支持 Yui v1 或 nuopreset 条目格式；不能直接导入酒馆完整 API 预设');
+ if(v.blocks.length>MAX_PRESET_BLOCKS)throw Error(`文件包含 ${v.blocks.length} 个条目，最多支持 ${MAX_PRESET_BLOCKS} 个`);
  if(v.__nuojijiChatPreset && v.mode!==undefined && v.mode!=='online')throw Error('此文件不是线上聊天预设');
  const p={id:uuid(),name:v.name,blocks:[],unsupported:[],attribution:[]},report=[];
  if(v.yuiPhonePreset===1){p.unsupported=clone(v.unsupported||[]);p.attribution=clone(v.attribution||[]);}
@@ -59,23 +64,30 @@ export function importPreset(raw){
   if(text(v.author,200,true))p.attribution.push('作者：'+v.author);
   if(Array.isArray(v.credits))for(const c of v.credits.slice(0,20))if(record(c))p.attribution.push([c.name,c.author].filter(x=>typeof x==='string').join(' · ').slice(0,300));
  }
- const seen=new Set();
+ const seen=new Set(), noteOwners=new Map();
  for(const b of v.blocks){
   if(!record(b)||b.enabled!==undefined&&typeof b.enabled!=='boolean')throw Error('存在无效条目');if(seen.has(b.id))report.push('重复条目 ID 已分配新 ID');seen.add(b.id);
   if(b.type==='marker'){
    const key=String(b.key||b.id||'未知').slice(0,100);
    if(key==='format'){report.push('format 使用 Yui 固定功能协议，不读取原手机内置正文');continue;}
-   p.unsupported.push(('未映射占位项：'+key+'（原文件没有提示词正文）').slice(0,500));continue;
+   p.unsupported.push(('未映射占位项：'+key+(b.thinkingCustom ? '（其专用思考设置未导入）' : '（原文件没有提示词正文）')).slice(0,500));continue;
   }
   if(!(b.type==='text'||v.__nuojijiChatPreset===true&&b.type==='custom')||typeof b.content!=='string')throw Error('未知条目类型或缺少文字正文，尚未导入');
   const name=String(b.name||b.title||'导入条目').slice(0,100),block={...textBlock(name,b.content),role:b.role||'system',enabled:b.enabled!==false};
+  const noteStart=p.unsupported.length;
   if(v.__nuojijiChatPreset && b.injection && (b.injection.position!=='relative'||Number(b.injection.depth)!==0)){block.enabled=false;p.unsupported.push('条目“'+name+'”的深度位置不支持；文字保留为关闭条目，请编辑确认');}
   if(unknownVariables(b.content)){block.enabled=false;p.unsupported.push('条目“'+name+'”含未解析变量；关闭导入，请替换为实际文字');}
+  for(let i=noteStart;i<p.unsupported.length;i++)noteOwners.set(i,block.id);
   p.blocks.push(block);
  }
+ if(v.__nuojijiChatPreset && v.randomHeader?.variants?.length)report.push('原应用的随机开头（'+v.randomHeader.variants.length+' 个候选）未导入');
+ if(v.__nuojijiChatPreset && v.blocks.some(b=>b.note))report.push('原应用的条目备注未导入');
  if(v.regexRules?.length)report.push('附带正则未执行或安装，请在原应用查看用途');if(record(v.params)&&Object.keys(v.params).length)report.push('附带模型参数未覆盖当前 API 设置');
  if(p.blocks.some(b=>/\{\{(?:user|char)\}\}/.test(b.content)))report.push('{{user}} 和 {{char}} 在请求时分别替换为当前用户人设名、聊天人物名；原条目文字保留');
  if(v.__nuojijiChatPreset)report.push('文字条目按原顺序排列；Yui 的固定资料与功能仍放在自定义条目之后，不复刻原手机 marker 的插入位置');
- validatePreset(p);report.unshift(`可编辑文字 ${p.blocks.length} 条，暂不支持 ${p.unsupported.length} 项`);return {preset:p,report};
+ validatePreset(p);
+ const enabled=p.blocks.filter(b=>b.enabled && b.content.trim());
+ report.push(`当前开启 ${enabled.length} 条文字，合计 ${enabled.reduce((sum,b)=>sum+b.content.length,0)} 字符`);
+ report.unshift(`可编辑文字 ${p.blocks.length} 条，暂不支持 ${p.unsupported.length} 项`);return {preset:p,report,noteOwners};
 }
 export function presetMessages(p,context){validatePreset(p);return p.blocks.filter(b=>b.enabled&&b.content.trim()).map(b=>({role:b.role,content:context?b.content.replace(NAME_VARIABLE,(_match,key)=>{const name=key==='user'?context.user?.name:context.character?.name;if(typeof name!=='string')throw Error('无法确认预设变量对应的人物名字，未发起请求');return name;}):b.content}));}

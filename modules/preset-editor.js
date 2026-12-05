@@ -1,6 +1,6 @@
 import {clone,sameJson} from './contacts.js';
 import {readConfig} from './ai.js';
-import {readPresets,savePresets,copyPreset,textBlock,moveBlock,exportPreset,importPreset,validatePreset,FIXED_BLOCKS} from './presets.js';
+import {readPresets,savePresets,copyPreset,textBlock,moveBlock,exportPreset,importPreset,validatePreset,FIXED_BLOCKS,MAX_BLOCK_TEXT,MAX_PRESET_BLOCKS} from './presets.js';
 import {previewPhonePrompt} from './reply-prompt.js';
 export function presetSettings({win,profiles,base,el,button}){
  const {wrap,scroll}=base('聊天预设','settings');wrap.classList.add('preset-manager');
@@ -21,18 +21,44 @@ export function presetSettings({win,profiles,base,el,button}){
  function small(text,fn,label=text,cls=''){const b=button(text,fn,'preset-button '+cls);b.setAttribute('aria-label',label);return b;}
  function menu(label){const d=el('details','preset-more'),s=el('summary','preset-button','⋯');s.setAttribute('role','button');s.setAttribute('aria-label',label);s.setAttribute('aria-expanded','false');d.append(s);const panel=el('div','preset-popover');d.append(panel);panel.addEventListener('click',e=>{if(e.target.closest('button'))d.open=false;});d.addEventListener('toggle',()=>{s.setAttribute('aria-expanded',String(d.open));if(d.open)for(const other of wrap.querySelectorAll('.preset-more'))if(other!==d)other.open=false;});d.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();d.open=false;s.focus();}});return {d,panel};}
  function field(parent,labelText,value,update,tag='input'){
-  const label=el('label','profile-label',labelText),frame=el('span','preset-input-frame'+(tag==='textarea'?' multiline':'')),input=el(tag);input.setAttribute('aria-label',labelText);input.value=value;input.maxLength=tag==='textarea'?12000:100;input.oninput=()=>{update(input.value);changed();};frame.append(input);label.append(frame);parent.append(label);return input;
+  const label=el('label','profile-label',labelText),frame=el('span','preset-input-frame'+(tag==='textarea'?' multiline':'')),input=el(tag);input.setAttribute('aria-label',labelText);input.value=value;input.maxLength=tag==='textarea'?MAX_BLOCK_TEXT:100;input.oninput=()=>{update(input.value);changed();};frame.append(input);label.append(frame);parent.append(label);return input;
  }
  function cancel(){if(!sameJson(draft,baseline)&&!win.confirm('放弃未保存的预设修改？'))return;ticket++;controller?.abort();busy=false;draft=clone(baseline);viewId=draft.presets.some(p=>p.id===viewId)?viewId:draft.activeId;importBox.replaceChildren();preview.replaceChildren();render();status.textContent='已取消，未写入';}
  function download(){const raw=exportPreset(current()),url=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=el('a');a.href=url;a.download='yui-phone-preset.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='已导出，不含密钥、人物或聊天内容';}
  const file=el('input');file.type='file';file.accept='.json,.nuopreset';file.hidden=true;file.setAttribute('aria-label','导入聊天预设文件');scroll.append(file);
  file.onchange=async()=>{const selected=file.files?.[0];file.value='';if(!selected||busy)return;const mark=++ticket;busy=true;status.textContent='正在检查预设…';try{
-  if(selected.size>1000000)throw Error('预设文件最多 1 MB');const result=importPreset(await selected.text());if(!active||mark!==ticket)return;
+  importBox.replaceChildren();if(selected.size>1000000)throw Error('预设文件最多 1 MB');const result=importPreset(await selected.text());if(!active||mark!==ticket)return;
   importBox.replaceChildren(el('h2','section-label','导入：'+result.preset.name));
-  for(const line of result.report)importBox.append(el('p','profile-help',line));
-  const check=el('details','profile-trace');check.append(el('summary','',`兼容详情 · ${result.preset.unsupported.length} 项`));for(const line of result.preset.unsupported)check.append(el('p','profile-help',line));importBox.append(check);
-  const texts=el('details','profile-trace');texts.append(el('summary','',`查看文字 · ${result.preset.blocks.length} 条`));for(const b of result.preset.blocks){const row=el('details','profile-trace');row.append(el('summary','',`${b.name} · ${b.enabled?'启用':'关闭'}`),el('p','profile-material',b.content));texts.append(row);}importBox.append(texts);
-  const actions=el('div','preset-actions');actions.append(small('确认导入',()=>safe(()=>{add(result.preset);importBox.replaceChildren();}),'确认导入为新预设'),small('取消',()=>importBox.replaceChildren(),'取消导入'));importBox.append(actions);scroll.scrollTop=0;status.textContent='检查完成，确认后点右上角保存';
+  const blocks=result.preset.blocks, picked=new Set(blocks.map(b=>b.id));
+  const caption=el('p','preset-caption'), tools=el('div','preset-tools');
+  const choices=new Map();
+  const selectAll=predicate=>{picked.clear();for(const block of blocks){const on=predicate(block);choices.get(block.id).checked=on;if(on)picked.add(block.id);}updateCount();};
+  tools.append(small('只选开启项',()=>selectAll(b=>b.enabled)),small('全选',()=>selectAll(()=>true)),small('清空',()=>selectAll(()=>false)));
+  const info=el('details','profile-trace');
+  info.append(el('summary','','导入说明'));
+  for(const line of result.report)info.append(el('p','profile-help',line));
+  importBox.append(caption,tools);
+  const check=el('details','profile-trace');check.append(el('summary','',`兼容详情 · ${result.preset.unsupported.length} 项`));for(const line of result.preset.unsupported)check.append(el('p','profile-help',line));info.append(check);
+  const texts=el('details','profile-trace');
+  texts.append(el('summary','',`逐条选择 · ${blocks.length} 条文字`));
+  for(const b of blocks){
+   const line=el('div','preset-import-choice'), toggle=el('input'), row=el('details');
+   toggle.type='checkbox';toggle.checked=true;toggle.setAttribute('aria-label','导入条目：'+b.name);
+   choices.set(b.id,toggle);toggle.onchange=()=>{if(toggle.checked)picked.add(b.id);else picked.delete(b.id);updateCount();};
+   row.append(el('summary','',`${b.name} · ${b.enabled?'开启':'关闭'}`),el('p','profile-material',b.content));
+   line.append(toggle,row);texts.append(line);
+  }
+  const confirm=small('确认导入',()=>safe(()=>{
+   const preset={...result.preset,blocks:blocks.filter(b=>picked.has(b.id)),unsupported:result.preset.unsupported.filter((_,i)=>!result.noteOwners.has(i)||picked.has(result.noteOwners.get(i)))};
+   add(preset);importBox.replaceChildren();
+  }),'确认导入为新预设');
+  function updateCount(){
+   const enabled=blocks.filter(b=>picked.has(b.id)&&b.enabled&&b.content.trim());
+   caption.textContent=`已选 ${picked.size}/${blocks.length} 条 · 开启 ${enabled.length} 条 · 开启文字 ${enabled.reduce((n,b)=>n+b.content.length,0)} 字符`;
+   confirm.disabled=blocks.length>0&&!picked.size;
+  }
+  updateCount();
+  const actions=el('div','preset-actions');actions.append(confirm,small('取消',()=>importBox.replaceChildren(),'取消导入'));importBox.append(actions,texts,info);scroll.scrollTop=0;status.textContent='检查完成，确认后点右上角保存';
  }catch(e){if(active&&mark===ticket)status.textContent=e.message;}finally{if(mark===ticket)busy=false;}};
  wrap.addEventListener('click',e=>{for(const d of wrap.querySelectorAll('.preset-more[open]'))if(!d.contains(e.target))d.open=false;});
  function render(reset=false){
@@ -55,7 +81,7 @@ export function presetSettings({win,profiles,base,el,button}){
  function renderEdit(){
   const p=current(),locked=p.id==='builtin',tools=el('div','preset-tools'),more=menu('预设操作');
   const use=small(p.id===draft.activeId?'✓ 使用中':'使用此预设',()=>{draft.activeId=viewId;changed();render();},'使用此预设','preset-use');use.disabled=p.id===draft.activeId;
-  const addBlock=small('＋ 条目',()=>safe(()=>{if(p.blocks.length>=80)throw Error('最多 80 个文字条目');const b=textBlock();p.blocks.push(b);opened=b.id;query='';changed();render();content.querySelector('[data-block-id="'+b.id+'"]')?.scrollIntoView({block:'nearest'});}),'添加条目');addBlock.disabled=locked;
+  const addBlock=small('＋ 条目',()=>safe(()=>{if(p.blocks.length>=MAX_PRESET_BLOCKS)throw Error(`最多 ${MAX_PRESET_BLOCKS} 个文字条目`);const b=textBlock();p.blocks.push(b);opened=b.id;query='';changed();render();content.querySelector('[data-block-id="'+b.id+'"]')?.scrollIntoView({block:'nearest'});}),'添加条目');addBlock.disabled=locked;
   tools.append(use,addBlock,more.d);content.append(tools);
   more.panel.append(small('复制预设',()=>safe(()=>add(copyPreset(p)))),small('导出预设',()=>safe(download)),small('预览发送内容',()=>{mode='preview';render(true);}),small('取消未保存修改',cancel));
   const manage=el('details','preset-manage');manage.append(el('summary','','名称与删除'));

@@ -49,8 +49,22 @@ test('name variables use the current context without recursive substitution or s
  const {preset:unknown}=importPreset(JSON.stringify({__nuojijiChatPreset:true,name:'未知',blocks:[{type:'custom',content:'{{user}} {{foreign}}',enabled:true}]}));assert.equal(unknown.blocks[0].enabled,false);
  assert.throws(()=>importPreset(JSON.stringify({yuiPhonePreset:1,name:'invalid',blocks:[{type:'custom',content:'不能冒充原生格式'}]})),/未知条目/);
 });
+
+test('large online presets can be imported, edited, saved and exported at the same limits',()=>{
+ const blocks=Array.from({length:106},(_,i)=>({type:'custom',name:'项目'+i,id:'c'+i,
+  role:'system',enabled:i<42,content:'x'.repeat(i===0?20888:3100)}));
+ const markers=Array.from({length:21},(_,i)=>({type:'marker',id:'m'+i,key:'m'+i}));
+ const external={__nuojijiChatPreset:true,name:'大型线上',mode:'online',blocks:[...blocks,...markers],randomHeader:{variants:[{},{}]}};
+ const {preset,report}=importPreset(JSON.stringify(external));
+ assert.equal(preset.blocks.length,106);assert.equal(preset.unsupported.length,21);
+ assert(report.some(line=>line.includes('随机开头')));assert(report.some(line=>line.includes('开启 42 条')));
+ const win=storage(),library=createLibrary();library.presets.push(preset);savePresets(win,library,null);
+ assert.deepEqual(importPreset(exportPreset(readPresets(win).library.presets[1])).preset.blocks.map(b=>b.content),blocks.map(b=>b.content));
+ assert.throws(()=>importPreset(JSON.stringify({...external,blocks:Array(257).fill(markers[0])})),/257.*256/);
+ assert.throws(()=>importPreset(JSON.stringify({...external,blocks:[{...blocks[0],content:'文'.repeat(60001)}]})),/60000/);
+});
 test('larger preset storage still stops over-limit requests and does not truncate text',()=>{
  const p=copyPreset(builtinPreset());p.blocks=Array.from({length:20},()=>textBlock('正文','字'.repeat(10000)));const library=createLibrary();library.presets.push(p);validateLibrary(library);
  assert.throws(()=>assemblePhonePrompt({character:{name:'人物'},user:{name:'用户'}},newHistory('a'),'p',defaultConfig(),[],p),/过长/);
- p.blocks[0].content+='字';assert.throws(()=>validateLibrary(library),/20 万/);assert.equal(p.blocks[0].content.length,10001);
+ p.blocks.push(...Array.from({length:30},()=>textBlock('关闭','字'.repeat(10000))));p.blocks[0].content+='字';assert.throws(()=>validateLibrary(library),/50 万/);assert.equal(p.blocks[0].content.length,10001);
 });

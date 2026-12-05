@@ -1279,6 +1279,9 @@ h1, h2, p { margin: 0; }
 .preset-actions .preset-button { flex:1; min-height:30px; font-size:10px; }
 .preset-manager .profile-trace { padding:8px 9px; margin-top:7px; font-size:10px; }
 .preset-manager .profile-help, .preset-manager .profile-material { font-size:10px; line-height:1.7; margin:7px 0; }
+.preset-import-choice { display:grid; grid-template-columns:18px minmax(0,1fr); align-items:start; gap:5px; padding:4px 0; }
+.preset-import-choice input[type="checkbox"] { width:15px; height:15px; margin:2px 0; }
+.preset-import-choice summary { overflow-wrap:anywhere; font-size:11px; }
 .preset-import:empty { display:none; }
 .preset-import { max-height:280px; overflow:auto; border:1px solid #c9b4e133; border-radius:12px; padding:10px; margin-bottom:10px; background:#ffffff05; }
 .preset-import .section-label { font-size:11px; margin:3px 0 6px; }

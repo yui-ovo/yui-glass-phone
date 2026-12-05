@@ -114,7 +114,7 @@ export function buildPrompt(context, history, personId, historyCount, prompt = D
     ]:[]),
     { role: 'user', content: '请以人物身份发送下一次手机回复。' },
   ];
-  if (JSON.stringify(messages).length > 180000) throw Error('参考资料与会话过长，请减少世界书条目或设置中的历史条数');
+  if (JSON.stringify(messages).length > 180000) throw Error('本次请求过长（上限 18 万字符），请先关闭部分预设文字条目，或减少世界书与聊天历史');
   return messages;
 }
 
