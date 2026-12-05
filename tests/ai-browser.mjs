@@ -38,7 +38,8 @@ try {
       if(req.url().endsWith('/models')){await route.fulfill({json:{data:[{id:'fixture-chat'}]}});return;}
       requests.push(req.postDataJSON());
       if(mode==='delay')await new Promise(r=>release=r);
-      await route.fulfill({json:{choices:[{message:{reasoning_details:[{type:'reasoning.summary',summary:'接口单独返回的说明'}],content:'<think>标签里的说明</think>你好🙂\n<img src=x onerror="alert(1)">'},finish_reason:'stop'}]}}).catch(()=>{});
+      const content=requests.length===2?'?\n真没给我备注啊\n1101那位\n刚落地 有点想见你':'你好🙂 <img src=x onerror="alert(1)">';
+      await route.fulfill({json:{model:'fixture-chat',choices:[{message:{reasoning_details:[{type:'reasoning.summary',summary:'接口单独返回的说明'}],content:'<think>标签里的说明</think>'+content},finish_reason:'stop'}]}}).catch(()=>{});
     });
     await page.goto(base+'/preview.html');
     await page.evaluate(()=>{profileMock.cards['0'].data={name:'卡标题',description:'这是来源卡资料'};profileMock.worlds={'设定书':{entries:{1:{uid:1,comment:'线上习惯',content:'喜欢简短文字'},2:{uid:2,comment:'无关支线',content:'不得发出这段资料'}}}};});
@@ -60,9 +61,9 @@ try {
     await b(page,'带入当前酒馆人设的名字和头像').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('头像已预览'),'persona avatar');assert.equal(await page.getByLabel('我的名字',{exact:true}).inputValue(),'测试用户人设');
     await b(page,'保存我的名片').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'self');await b(page,'取消').click();await openChat(page);
     await input(page).fill('手机测试🙂\n第二行');await b(page,'发送').click();await wait(async()=>await input(page).inputValue()==='','manual');await b(page,'让对方回复').click();assert.equal(requests.length,1);
-    await page.waitForTimeout(850);await b(page,'让对方回复').click();await wait(async()=>await bubbles(page).count()===2,'reply');
+    await page.waitForTimeout(850);await b(page,'让对方回复').click();await wait(async()=>await bubbles(page).count()===5,'reply');
     assert(!('max_tokens' in requests.at(-1)));const sent=JSON.stringify(requests.at(-1).messages);assert(sent.includes('这是来源卡资料'));assert(sent.includes('只读取当前选中的人设'));assert(sent.includes('爱用表情'));assert(sent.includes('喜欢简短文字'));assert(!sent.includes('不得发出这段资料'));assert(sent.includes('手机测试'));
-    assert.equal(await page.locator('.sp-message-bubble-cv2 img').count(),0);assert.equal(await page.locator('.real-messages .sp-message-cv2:not(.self)').count(),1);
+    assert.equal(await page.locator('.sp-message-bubble-cv2 img').count(),0);assert.equal(await page.locator('.real-messages .sp-message-cv2:not(.self)').count(),4);
     await wait(async()=>!(await page.locator('.pending-message').count()),'confirmed reply');
     if(!tt)await page.screenshot({path:path.join(root,'test-results/ai-chat.png')});
     await home(page);await b(page,'打开设置').click();await b(page,'请求记录').click();
@@ -71,6 +72,7 @@ try {
     assert.deepEqual(JSON.parse(await panel('实际发送的请求体').locator('pre').innerText()),requests.at(-1));
     assert.equal(await panel('接口返回的思考内容').locator('pre').textContent(),'思考摘要\n接口单独返回的说明\n\n标签里的说明');
     assert((await panel('接口返回的消息原文').locator('pre').textContent()).includes('<think>标签里的说明</think>'));
+    assert((await panel('接口返回的其他字段').locator('pre').textContent()).includes('fixture-chat'));
     assert(!(await page.locator('.directory-scroll').textContent()).includes('fixture-only-key'));
     await b(page,'返回').click();await b(page,'独立 API 设置').click();
     await page.getByText('高级设置',{exact:true}).click();
@@ -78,18 +80,18 @@ try {
     await limitMode.selectOption('manual');await page.getByLabel('输出长度上限',{exact:true}).fill('32768');
     await b(page,'保存 API 设置').click();
     await openChat(page);assert(!(await bubbles(page).last().innerText()).includes('说明'));
-    const original=await histories(page,tt);await b(page,'返回').click();assert((await b(page,'打开聊天：小晴').textContent()).includes('你好'));await b(page,'打开聊天：小晴').click();
-    mode='delay';await b(page,'让对方回复').click();await wait(()=>requests.length===3,'delayed API');assert.equal(requests[2].max_tokens,32768);assert(requests[2].messages.some(m=>m.role==='assistant'&&m.content.startsWith('你好')));assert(!/接口单独返回的说明|标签里的说明/.test(JSON.stringify(requests[2])));await input(page).fill('后来输入的草稿');release();await wait(async()=>!(await b(page,'灵动岛：停止回复').count()),'completed');assert.equal(await input(page).inputValue(),'后来输入的草稿');assert.equal(await bubbles(page).count(),3);await input(page).fill('');
-    await b(page,'让对方回复').click();await wait(()=>requests.length===4,'cancel API');await b(page,'聊天资料').click();assert(await page.getByLabel('人物名字',{exact:true}).isVisible());await b(page,'灵动岛：停止回复').click();release();await b(page,'取消').click();await page.waitForTimeout(80);assert.equal(await bubbles(page).count(),3);
+    const original=await histories(page,tt);await b(page,'返回').click();assert((await b(page,'打开聊天：小晴').textContent()).includes('刚落地'));await b(page,'打开聊天：小晴').click();
+    mode='delay';await b(page,'让对方回复').click();await wait(()=>requests.length===3,'delayed API');assert.equal(requests[2].max_tokens,32768);assert.deepEqual(requests[2].messages.filter(m=>m.role==='assistant').map(m=>m.content),['?','真没给我备注啊','1101那位','刚落地 有点想见你']);assert(!/接口单独返回的说明|标签里的说明/.test(JSON.stringify(requests[2])));await input(page).fill('后来输入的草稿');release();await wait(async()=>!(await b(page,'灵动岛：停止回复').count()),'completed');assert.equal(await input(page).inputValue(),'后来输入的草稿');assert.equal(await bubbles(page).count(),6);await input(page).fill('');
+    await b(page,'让对方回复').click();await wait(()=>requests.length===4,'cancel API');await b(page,'聊天资料').click();assert(await page.getByLabel('人物名字',{exact:true}).isVisible());await b(page,'灵动岛：停止回复').click();release();await b(page,'取消').click();await page.waitForTimeout(80);assert.equal(await bubbles(page).count(),6);
     mode='normal';if(tt)await page.evaluate(()=>ttMock.messageFailAfterWrite=true);else await page.evaluate(()=>{window.originalSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('yui-glass-phone.messages'))throw Error('full');return originalSet.call(this,k,v);};});
     await b(page,'让对方回复').click();await wait(()=>b(page,'核对并重试').count(),'save failure');const id=await page.locator('.pending-message').getAttribute('data-message-id'),calls=requests.length;
     if(tt)await page.evaluate(()=>ttMock.messageFailAfterWrite=false);else await page.evaluate(()=>Storage.prototype.setItem=originalSet);
     await b(page,'核对并重试').click();await wait(async()=>!(await b(page,'核对并重试').count()) && !(await page.locator('.pending-message').count()),'retry');assert.equal(requests.length,calls);assert.equal((await histories(page,tt))[0].messages.filter(m=>m.messageId===id).length,1);
-    mode='delay';await b(page,'让对方回复').click();await wait(()=>requests.length===calls+1,'close pending');await b(page,'聊天资料').click();await b(page,'收起手机').click();release();await wait(async()=>(await histories(page,tt))[0].messages.length===5,'saved while minimized');await b(page,'打开灰玻璃小手机').click();assert(await page.getByLabel('人物名字',{exact:true}).isVisible());await b(page,'取消').click();assert.equal(await bubbles(page).count(),5);
+    mode='delay';await b(page,'让对方回复').click();await wait(()=>requests.length===calls+1,'close pending');await b(page,'聊天资料').click();await b(page,'收起手机').click();release();await wait(async()=>(await histories(page,tt))[0].messages.length===8,'saved while minimized');await b(page,'打开灰玻璃小手机').click();assert(await page.getByLabel('人物名字',{exact:true}).isVisible());await b(page,'取消').click();assert.equal(await bubbles(page).count(),8);
     await home(page);await b(page,'打开设置').click();await b(page,'请求记录').click();await b(page,'清除记录').click();assert.equal(await page.locator('.profile-trace pre').allTextContents().then(a=>a.join('')),'');await openChat(page);
     await b(page,'让对方回复').click();await wait(()=>requests.length===calls+2,'switch pending');await page.evaluate(()=>profileMock.switch('0','another-chat'));release();await wait(()=>b(page,'登记人物').count(),'switch');assert.equal(await page.locator('.contact-row').count(),0);
-    const stored=await histories(page,tt);assert.equal(stored[0].messages.length,5);assert.deepEqual(stored[0].messages.slice(0,2),original[0].messages);
-    await page.reload();await b(page,'打开消息').click();await wait(()=>b(page,'打开聊天：小晴').count(),'reload');await b(page,'打开聊天：小晴').click();assert.equal(await bubbles(page).count(),5);
+    const stored=await histories(page,tt);assert.equal(stored[0].messages.length,8);assert.deepEqual(stored[0].messages.slice(0,original[0].messages.length),original[0].messages);
+    await page.reload();await b(page,'打开消息').click();await wait(()=>b(page,'打开聊天：小晴').count(),'reload');await b(page,'打开聊天：小晴').click();assert.equal(await bubbles(page).count(),8);
     assert.deepEqual(errors,[]);console.log(`PASS ${tt?'TT':'ST'} AI UI: config/models/test, active persona import, worldbook exclusion, plane modes/cooldown, escaped incoming reply, summary/refresh, later draft, cancel/close/switch, same-ID save retry without API repeat`);
     await context.close();
   }

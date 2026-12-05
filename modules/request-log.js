@@ -17,6 +17,7 @@ export function requestLogPage({ base, el, button, messenger }) {
   const request = section('实际发送的请求体');
   const reasoning = section('接口返回的思考内容');
   const answer = section('接口返回的消息原文');
+  const other = section('接口返回的其他字段');
   scroll.append(clear, el('p', 'profile-help', '仅保留当前存档最近一次手机聊天请求。刷新或切换存档后清空。'));
   let previousBody, formatted;
   function render() {
@@ -38,6 +39,7 @@ export function requestLogPage({ base, el, button, messenger }) {
       if (log.reasoningTokens !== undefined) thought += '\n\n接口报告的推理用量：' + log.reasoningTokens + ' token';
     }
     reasoning(thought);
+    other(log?.otherFields);
     answer(log?.content || (log && 'content' in log ? '接口返回的消息正文为空。' : ''));
   }
   render();

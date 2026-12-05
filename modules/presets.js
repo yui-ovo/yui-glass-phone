@@ -66,13 +66,18 @@ export function importPreset(raw){
  }
  const seen=new Set(), noteOwners=new Map(), groups=[];
  let grouped=false;
- for(const b of v.blocks){
+ for(const source of v.blocks){
+  let b=source;
   if(!record(b)||b.enabled!==undefined&&typeof b.enabled!=='boolean')throw Error('存在无效条目');if(seen.has(b.id))report.push('重复条目 ID 已分配新 ID');seen.add(b.id);
   if(v.__nuojijiChatPreset===true && (b.type==='group'||b.type==='groupEnd')){
    grouped=true;
    if(b.type==='group')groups.push(b.enabled!==false);
    else groups.pop();
    continue;
+  }
+  if(v.__nuojijiChatPreset===true && b.type==='marker' && b.key==='thinking' && typeof b.thinkingCustom==='string' && b.thinkingCustom.trim()){
+   b={...b,type:'custom',name:b.name||'自定义思考提示',content:b.thinkingCustom};
+   report.push('已读取原预设的自定义思考提示，可单独编辑和开关');
   }
   if(b.type==='marker'){
    const key=String(b.key||b.id||'未知').slice(0,100);

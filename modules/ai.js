@@ -4,7 +4,7 @@ import { readMemoryReference } from './memory-bridge.js';
 import { storyTime } from './phone-clock.js';
 import { clone, record, validateMaterials } from './contacts.js';
 import { forPerson, validateText, quotedMessage } from './messages.js';
-import { stripReasoning, reasoningReport } from './reasoning.js';
+import { stripReasoning, reasoningReport, otherResponseFields } from './reasoning.js';
 import { kindOf, summary, referenceMessage } from './rich-messages.js';
 
 export const AI_KEY = 'yui-glass-phone.ai.v1';
@@ -91,6 +91,7 @@ export async function apiRequest(win, value, kind, messages, signal, observe) {
       observe({
         content,
         ...reasoningReport(message, sections, data?.usage),
+        otherFields: otherResponseFields(data, choice, config.apiKey),
         finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : '',
       });
     }

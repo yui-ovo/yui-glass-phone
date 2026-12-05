@@ -112,7 +112,9 @@ export function createDelivery(history, personId, payloads, settlements, incomin
 }
 export function applyDelivery(history, delivery, fingerprint) {
   validateHistory(history, delivery.archiveId);
-  if (!record(delivery) || !/^[a-f0-9]{64}$/.test(fingerprint) || typeof delivery.id !== 'string' || !delivery.id || delivery.id.length > 128 || typeof delivery.incoming !== 'boolean' || !Number.isFinite(Date.parse(delivery.createdAt)) || !Array.isArray(delivery.messages) || !Array.isArray(delivery.settlements) || delivery.messages.length > 4 || delivery.settlements.length > 4 || !delivery.messages.length && !delivery.settlements.length) throw Error('手机操作无效');
+  if (!record(delivery) || !/^[a-f0-9]{64}$/.test(fingerprint) || typeof delivery.id !== 'string' || !delivery.id || delivery.id.length > 128 || typeof delivery.incoming !== 'boolean' || !Number.isFinite(Date.parse(delivery.createdAt)) || !Array.isArray(delivery.messages) || !Array.isArray(delivery.settlements) || delivery.messages.length > MAX_MESSAGES || delivery.settlements.length > 4 || !delivery.messages.length && !delivery.settlements.length) throw Error('手机操作无效');
+  // Plain multiline replies are committed together. Rich action batches retain their four-item protocol.
+  if (delivery.messages.length > 4 && (!delivery.incoming || delivery.settlements.length || delivery.messages.some(m => kindOf(m) !== 'text'))) throw Error('手机操作无效');
   const receipt = history.changeReceipts?.find(r => r.id === delivery.id);
   if (receipt) { if (receipt.fingerprint !== fingerprint) throw Error('相同操作 ID 内容不一致'); return clone(history); }
   if (history.revision !== delivery.expectedRevision) throw Error('消息已变化，请结束核对后重新操作；未覆盖较新记录');

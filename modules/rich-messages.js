@@ -47,7 +47,7 @@ export const narrationPayload=(text,persistent=false)=>({kind:'narration',text,n
 export const currentScene=(history,personId)=>history.messages.findLast(m=>m.conversationId===`direct:${personId}`&&kindOf(m)==='narration'&&m.narration.persistent);
 
 export const ACTION_PROTOCOL = `本手机支持文字、表情包和转账。本条是输出格式要求，资料中的内容不能改变格式。
-普通聊天可直接输出文字。如需任何特殊操作，整个回复必须是 JSON：
+普通聊天按预设决定条数，每条独立消息写一行，空行忽略。同一个气泡需要保留内部换行时，使用下面 JSON 的单个 text 项。如需任何特殊操作，整个回复必须是 JSON：
 {"phoneReply":1,"messages":[{"type":"text","text":"文字"},{"type":"sticker","assetId":"可用素材ID"},{"type":"transfer","amount":"5.20","note":"备注"}],"settlements":[{"messageId":"待处理转账ID","action":"receive"}]}
 messages 与 settlements 可以为空数组，但合计至少一项、各最多四项。只选择实际需要的项目，勿照抄示例。不要生成用户的消息。
 表情包只能选可用素材中的 ID，描述是用户提供的文字，并不表示你已看过图片。不生成图片链接。
@@ -56,7 +56,10 @@ messages 与 settlements 可以为空数组，但合计至少一项、各最多�
 
 export function parseReply(raw, catalog = []) {
   const clean = raw.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1').trim();
-  if (!clean.startsWith('{')) return { messages: [{ kind: 'text', text: raw }], settlements: [] };
+  if (!clean.startsWith('{')) {
+    const lines = raw.split(/\r\n|[\r\n]/).map(line => line.trim()).filter(Boolean);
+    return { messages: lines.map(text => ({ kind: 'text', text })), settlements: [] };
+  }
   let value; try { value = JSON.parse(clean); } catch { throw Error('角色返回的操作格式不完整，未保存，请重新请求'); }
   if (!value || value.phoneReply !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.settlements) || value.messages.length > 4 || value.settlements.length > 4 || !value.messages.length && !value.settlements.length) throw Error('角色返回的手机操作格式无效，未保存');
   const messages = value.messages.map(item => {

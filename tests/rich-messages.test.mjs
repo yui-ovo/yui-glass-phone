@@ -38,6 +38,14 @@ test('receive/refund bind recipient, exact transfer ID and conversation; invalid
   const refund=createDelivery(h,'q',[],[{messageId:user.messages[0].messageId,action:'refund'}],true);h=await apply(h,refund);assert.equal(h.messages.at(-1).transfer.state,'refunded');
   const prompt=JSON.stringify(buildPrompt({},h,'q',20));assert(prompt.includes('refunded'));assert(!prompt.includes(m.messageId));
 });
+test('plain chat lines become individual records and explicit multiline bubbles keep their boundaries',async()=>{
+ const lines=['？','真没给我备注啊','1101那位','刚落地 有点想见你','晚点见'];
+ const parsed=parseReply(lines.join('\r\n\n'));
+ const h=newHistory('a'),d=createDelivery(h,'p',parsed.messages,[],true);
+ assert.deepEqual((await apply(h,d)).messages.map(m=>m.text),lines);
+ const text='清单\n一、钥匙\n二、手机';
+ assert.deepEqual(parseReply(JSON.stringify({phoneReply:1,messages:[{type:'text',text}],settlements:[]})).messages,[{kind:'text',text}]);
+});
 test('AI protocol accepts plain text and validated actions, refuses invented stickers, malformed or duplicated actions',()=>{
   assert.equal(parseReply('你好').messages[0].text,'你好');const catalog=[{id:'a',description:'开心',allowedAI:true,hidden:false}];
   const value={phoneReply:1,messages:[{type:'sticker',assetId:'a'},{type:'transfer',amount:'5.20'},{type:'text',text:'hi🙂'}],settlements:[]};assert.equal(parseReply(JSON.stringify(value),catalog).messages.length,3);

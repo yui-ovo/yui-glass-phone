@@ -27,6 +27,12 @@ test('nuopreset imports real text, repairs IDs and quarantines unknown markers/m
  const {preset,report}=importPreset(JSON.stringify(v));assert.equal(new Set(preset.blocks.map(b=>b.id)).size,3);assert.equal(preset.unsupported.length,3);assert.deepEqual(presetMessages(preset).map(m=>m.content),['正常']);assert(report.some(x=>x.includes('重复')));assert(report.some(x=>x.includes('正则')));assert(!exportPreset(preset).includes('secret'));
  const own=importPreset(exportPreset(preset)).preset;assert.equal(own.blocks[0].content,'正常');assert.deepEqual(own.attribution,['作者：作者']);
 });
+test('thinking marker with supplied custom text round-trips in place with its switch',()=>{
+ const blocks=[{type:'marker',key:'thinking',thinkingCustom:'给 {{char}} 的提示',enabled:true},{type:'custom',content:'后续'},{type:'marker',key:'thinking',thinkingCustom:'关闭的提示',enabled:false}];
+ const p=importPreset(JSON.stringify({__nuojijiChatPreset:true,name:'思考测试',blocks})).preset;
+ assert.deepEqual(presetMessages(p,{character:{name:'小晴'}}).map(m=>m.content),['给 小晴 的提示','后续']);
+ assert.deepEqual(importPreset(exportPreset(p)).preset.blocks.map(b=>b.enabled),[true,true,false]);
+});
 test('empty marker preset is not advertised as migrated built-in text and malformed imports reject',()=>{
  const p=importPreset(JSON.stringify({__nuojijiChatPreset:true,name:'markers',blocks:[{id:'a',type:'marker',key:'soul'},{id:'a',type:'marker',key:'discipline'}]})).preset;assert.equal(p.blocks.length,0);assert.equal(p.unsupported.length,2);
  for(const raw of ['{}','{','x'.repeat(1000001),JSON.stringify({__nuojijiChatPreset:true,name:'bad',blocks:[{type:'text',content:'x',enabled:'false'}]})])assert.throws(()=>importPreset(raw));

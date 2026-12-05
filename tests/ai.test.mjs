@@ -43,6 +43,11 @@ test('request log recognizes readable reasoning and distinguishes usage from tex
     assert.equal(log.reasoning,'');assert.equal(log.reasoningTokens,count);
   }
 });
+test('unclassified response fields stay separate from thoughts and out of chat',async()=>{
+ const log={},data={model:'fixture-model',choices:[{message:{content:'你好',role:'assistant',analysis:'思考文字',vendor_extra:{note:'其他信息',token_example:'fixture-secret'},reasoning_details:[{type:'vendor.note',text:'额外备注'}]},finish_reason:'stop'}]};
+ const reply=await apiRequest({fetch:async()=>Response.json(data)},config(),'reply',[],undefined,update=>Object.assign(log,update));
+ assert.equal(reply,'你好');assert.equal(log.reasoning,'思考文字');assert.match(log.otherFields,/其他信息/);assert.match(log.otherFields,/额外备注/);assert.doesNotMatch(log.otherFields,/你好|思考文字|fixture-secret/);
+});
 test('historical reasoning is excluded from model replies, quotes and story while user and preset text survive',()=>{
   const history=newHistory('a');
   const reply=createReply('a','p','<thinking>旧思考</thinking>我到楼下了',1);
