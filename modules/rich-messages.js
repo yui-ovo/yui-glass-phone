@@ -1,3 +1,5 @@
+import { stripReasoning } from './reasoning.js';
+
 // Independent phone records: no host tags, commands or body synchronization.
 export const kindOf = message => message.kind || 'text';
 export const MAX_AMOUNT = 100000000; // Fictional CNY, in integer cents.
@@ -14,6 +16,13 @@ export function summary(message) {
   if (kindOf(message) === 'sticker') return `[表情包] ${message.sticker.description}`;
   if (kindOf(message) === 'transfer') return `[转账 ¥${money(message.transfer.amountMinor)} · ${transferState(message.transfer.state)}]${message.transfer.note ? ' ' + message.transfer.note : ''}`;
   return message.text;
+}
+// Sanitize model-authored fields only in the copy used for context and quotes.
+export function referenceMessage(message) {
+  if (message?.source !== 'ai-reply') return message;
+  if (kindOf(message) === 'text') return { ...message, text: stripReasoning(message.text) };
+  if (kindOf(message) === 'transfer') return { ...message, transfer: { ...message.transfer, note: stripReasoning(message.transfer.note) } };
+  return message;
 }
 const id = value => typeof value === 'string' && value.length > 0 && value.length <= 128;
 export function validatePayload(message) {

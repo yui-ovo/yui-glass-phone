@@ -1,4 +1,4 @@
-import { summary, kindOf } from './rich-messages.js';
+import { summary, kindOf, referenceMessage } from './rich-messages.js';
 import { quotedMessage, messagePersonId } from './messages.js';
 export const SUPPLEMENT_KEY='yuiPhoneSupplementV1';
 export const defaultSyncSettings=()=>({enabled:false,excludedIds:[]});
@@ -16,7 +16,7 @@ export const sourceValue=m=>JSON.stringify([m.messageId,messagePersonId(m),m.sen
 export function messageRow(book,history,m) {
   const person=book.people.find(p=>p.id===messagePersonId(m));if(!person)throw Error('补记所属人物不存在，请先核对');
   const original=m.replyTo&&quotedMessage(history,m),originalName=original&&(original.sender.kind==='self'?book.self.name:person.name);
-  return {id:m.messageId,personId:person.id,person:person.name,sender:kindOf(m)==='narration'?(m.narration.persistent?'旁白（持续场景，以后续持续场景为准）':'旁白（临时情境）'):m.sender.kind==='self'?book.self.name:person.name,sequence:m.sequence,type:kindOf(m),text:summary(m),time:m.storyTime?.text||'剧情时间未记录',quote:m.replyTo?(original?`${originalName}：${summary(original)}`:'原消息已删除'):null,source:sourceValue(m)};
+  return {id:m.messageId,personId:person.id,person:person.name,sender:kindOf(m)==='narration'?(m.narration.persistent?'旁白（持续场景，以后续持续场景为准）':'旁白（临时情境）'):m.sender.kind==='self'?book.self.name:person.name,sequence:m.sequence,type:kindOf(m),text:summary(referenceMessage(m)) || '（无可见正文）',time:m.storyTime?.text||'剧情时间未记录',quote:m.replyTo?(original?`${originalName}：${summary(referenceMessage(original)) || '无可见正文'}`:'原消息已删除'):null,source:sourceValue(m)};
 }
 export function supplementBlocks(message,{allowMissing=false}={}) {
   const saved=message?.extra?.[SUPPLEMENT_KEY];if(!saved)return [];

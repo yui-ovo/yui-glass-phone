@@ -26,6 +26,25 @@ test('only visible reply content reaches phone messages and actions', async () =
   for (const content of [null,'','<think>unfinished','<think>x</think>','<think>x</reasoning>'])
     await assert.rejects(reply(content),/没有返回可显示/);
 });
+test('historical reasoning is excluded from model replies, quotes and story while user and preset text survive',()=>{
+  const history=newHistory('a');
+  const reply=createReply('a','p','<thinking>旧思考</thinking>我到楼下了',1);
+  const user=createMessage('a','p','我写的 <think>文字</think>',2);user.replyTo=reply.messageId;
+  history.messages.push(reply,user,createReply('a','p','<reasoning>没有正文</reasoning>',3));
+  const win={SillyTavern:{getContext:()=>({name1:'我',powerUserSettings:{persona_description:''},chatId:'剧情',chat:[
+    {is_user:false,mes:'<THINK>'+ '旧思考'.repeat(10000) +'</THINK>进门'},
+    {is_user:true,mes:'<thinking>我的正文</thinking>'}
+  ]})}};
+  const book=newBook(),person=newPerson();person.storyContext={readStory:true,storyCount:2,sharePhone:false,phoneCount:1};
+  const context=replyContext(win,book,person), before=clone(history);
+  const instructions='格式 <thinking>当前预设</thinking>';
+  const messages=buildPrompt(context,history,'p',10,instructions);
+  assert.deepEqual(messages.filter(m=>m.role==='assistant').map(m=>m.content),['我到楼下了']);
+  assert(messages.some(m=>m.content.includes('人物的消息：我到楼下了')&&m.content.includes(user.text)));
+  assert(messages.some(m=>m.content===instructions));assert(!JSON.stringify(messages).includes('旧思考'));
+  assert.deepEqual(context.story.messages.map(m=>m.text),['进门','<thinking>我的正文</thinking>']);
+  assert.deepEqual(history,before);
+});
 test('API models, HTTP failure, bad JSON, truncated and tool responses are explicit errors', async () => {
   const win = body => ({ fetch: async () => Response.json(body) });
   assert.deepEqual(await apiRequest(win({data:[{id:'b'},{id:'a'},{id:'a'}]}), {...config(),model:''}, 'models'), ['a','b']);

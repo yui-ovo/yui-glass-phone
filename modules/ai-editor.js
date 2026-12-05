@@ -21,7 +21,21 @@ export function apiSettings({ win, base, el, button, openPresets }) {
   choices.onchange = () => { if (choices.value) { draft.model = choices.value; model.value = choices.value; status.textContent = '模型已选择，尚未保存'; } }; scroll.append(choices);
   const advanced = el('details', 'profile-trace'); advanced.append(el('summary', '', '高级设置'));
   const temperature = field(advanced, '温度', 'temperature', 'number'); temperature.min = '0'; temperature.max = '2'; temperature.step = '0.1';
-  const tokens = field(advanced, '输出长度上限', 'maxTokens', 'number'); tokens.min = '64'; tokens.max = '8192';
+  const modeLabel = el('label', 'profile-label', '输出 token'), mode = el('select');
+  mode.setAttribute('aria-label', '输出 token');
+  for (const [value, name] of [['auto', '跟随接口默认'], ['manual', '自定义上限']]) {
+    const option = el('option', '', name); option.value = value; mode.append(option);
+  }
+  mode.value = draft.maxTokens === null ? 'auto' : 'manual';
+  modeLabel.append(mode); advanced.append(modeLabel);
+  const tokens = field(advanced, '输出长度上限', 'maxTokens', 'number');
+  tokens.min = '1'; tokens.step = '1'; tokens.value = draft.maxTokens ?? defaultConfig().maxTokens;
+  tokens.parentElement.hidden = mode.value === 'auto';
+  mode.onchange = () => {
+    tokens.parentElement.hidden = mode.value === 'auto';
+    draft.maxTokens = mode.value === 'auto' ? null : Number(tokens.value);
+    status.textContent = '设置尚未保存';
+  };
   const count = field(advanced, '携带最近消息条数', 'historyCount', 'number'); count.min = '1'; count.max = '200'; scroll.append(advanced);
   const timeout = field(advanced, '等待时间（秒）', 'timeoutSeconds', 'number'); timeout.min = '30'; timeout.max = '600';
   scroll.append(button('管理聊天预设',openPresets),el('p','profile-help','前置要求和聊天风格统一在聊天预设中编辑。旧自定义提示词会保留为“原有提示词”；首次保存预设后使用预设库。'));
