@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseInlineChat} from '../modules/inline-chat.js';
+import {matchInlineSticker} from '../modules/inline-stickers.js';
+
+test('inline stickers respect sender identity, archive bindings, hidden images and duplicate descriptions',()=>{
+  const book={id:'one',self:{name:'我'},people:[{id:'p',name:'阿宁'}]};
+  const asset={description:'猫猫点头',categoryId:'c'};
+  const snapshot={assets:[asset],categories:[{id:'c',bindings:[{personId:'p',archiveId:'one'}]}]};
+  const find=(sender)=>matchInlineSticker(book,snapshot,sender,'猫猫点头');
+  assert.equal(find('阿宁'),asset);
+  assert.equal(find('陌生人'),undefined);
+  book.id='other';
+  assert.equal(find('阿宁'),undefined);
+  assert.equal(find('我'),asset);
+  snapshot.assets.push({...asset});
+  assert.equal(find('我'),undefined);
+  snapshot.assets[1].hidden=true;
+  assert.equal(find('我'),asset);
+});
 
 test('worldbook produces a parsable thread with both participants explicit',()=>{
   const book=JSON.parse(readFileSync(new URL('../extras/yui-inline-chat-worldbook.json',import.meta.url)));

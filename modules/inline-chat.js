@@ -61,6 +61,10 @@ function renderThread(doc, thread, stylesheet, avatarFor) {
     } else if (type === '定位') {
       bubble.append(node('strong','','定位 · '+first),node('div','',second));
     } else bubble.textContent = type === '图片' || type === '表情' ? '［'+type+'］'+first : first;
+    if (type === '表情') {
+      bubble.dataset.sticker = first;
+      bubble.dataset.sender = sender;
+    }
     main.append(bubble);
     if (type === '引用') main.append(node('div','message-quote',second));
     main.append(node('time','message-saved-time',time));
@@ -71,13 +75,27 @@ function renderThread(doc, thread, stylesheet, avatarFor) {
   return host;
 }
 
-export function installInlineChat(doc, stylesheet, loadAvatars) {
+async function showInlineSticker(bubble, assets) {
+  const asset = await assets.sticker(bubble.dataset.sender, bubble.dataset.sticker);
+  if (!asset || !bubble.isConnected) return;
+  const image = bubble.ownerDocument.createElement('img');
+  image.className = 'message-sticker';
+  image.alt = asset.description;
+  image.onload = () => {
+    if (!bubble.isConnected) return;
+    bubble.classList.add('sticker-bubble');
+    bubble.replaceChildren(image);
+  };
+  image.src = asset.data;
+}
+
+export function installInlineChat(doc, stylesheet, loadAssets) {
   const replacements = new Map();
   const win = doc.defaultView;
   let frame;
   function refresh() {
     frame = undefined;
-    let avatars;
+    let assets;
     for (const host of replacements.keys()) if (!host.isConnected) replacements.delete(host);
     for (const pre of doc.querySelectorAll('#chat .mes_text pre')) {
       const code = pre.querySelector('code');
@@ -87,14 +105,16 @@ export function installInlineChat(doc, stylesheet, loadAvatars) {
       const host = renderThread(doc,thread,stylesheet);
       pre.replaceWith(host);
       replacements.set(host,pre);
-      if (loadAvatars) {
-        avatars ||= loadAvatars();
-        avatars.then(find => {
-          if (!find || !host.isConnected) return;
+      if (loadAssets) {
+        assets ||= loadAssets();
+        assets.then(resolver => {
+          if (!resolver || !host.isConnected) return;
           for (const original of host.shadowRoot.querySelectorAll('.avatar')) {
-            const avatar = find(original.title);
+            const avatar = resolver.avatar(original.title);
             if (avatar) { avatar.title = original.title; original.replaceWith(avatar); }
           }
+          for (const bubble of host.shadowRoot.querySelectorAll('[data-sticker]'))
+            void showInlineSticker(bubble, resolver).catch(() => {});
         }).catch(() => {}); // A closed or switched archive keeps the initials.
       }
     }

@@ -1,6 +1,8 @@
 import { presetSettings } from './preset-editor.js';
 import { clone, displayName, newPerson, newAccount, sameJson } from './contacts.js';
 import { createFriendBridge } from './friend-bridge.js';
+import { createStickerLibrary } from './stickers.js';
+import { matchInlineSticker } from './inline-stickers.js';
 import { friendPage } from './friend-view.js';
 import { readAvatar, loadAvatarUrl } from './avatar.js';
 import { createProfileHost } from './host.js';
@@ -52,16 +54,24 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     if (source) { const image = el('img'); image.alt = ''; image.referrerPolicy = 'no-referrer'; image.src = source; image.onerror = () => image.remove(); span.append(image); }
     return span;
   }
-  async function inlineAvatars() {
+  async function inlineAssets() {
     const signal = controller.signal;
     const source = session || (host.valid() && await host.load(signal));
     if (!source || signal.aborted) return;
     const people = [source.book.self, ...source.book.people.filter(p => !p.deletedAt)];
-    return name => {
+    function findAvatar(name) {
       if (signal.aborted) return;
       const matches = people.filter(p => p.name === name || p.account === name);
       if (matches.length === 1) return avatar(matches[0]);
-    };
+    }
+    let snapshot;
+    async function sticker(sender, description) {
+      if (signal.aborted) return;
+      snapshot ||= createStickerLibrary(win, source.account).snapshot();
+      const library = await snapshot;
+      if (!signal.aborted) return matchInlineSticker(source.book, library, sender, description);
+    }
+    return {avatar: findAvatar, sticker};
   }
   const relationship = p => p.relation.friend ? '已是好友' : p.relation.known ? '认识但未加好友' : '尚不认识';
   function empty(scroll, text) { scroll.append(el('p', 'directory-empty', text)); }
@@ -336,7 +346,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     navigate(route, false, true);
     notify(hadDraft ? '聊天已切换，未保存修改已取消' : '已切换到当前存档');
   });
-  return { render, inlineAvatars, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
+  return { render, inlineAssets, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
     suspend() { messenger.cancelReply(); editor?.suspend?.(); },
     dirty: () => !!editor?.dirty() || messenger.dirty(),
     leave(force = false) { if (!force && editor?.saving()) { notify('正在保存，请稍候'); return false; } if (!force && editor?.dirty() && !win.confirm('资料尚未保存，放弃修改并离开？')) return false; clearEditor(); clearMessageView?.(); clearMessageView = undefined; return true; },
