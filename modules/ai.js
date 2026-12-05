@@ -57,7 +57,7 @@ function visibleReply(message) {
 }
 
 // Direct OpenAI-compatible HTTP only. No host presets, secrets or generation pipeline.
-export async function apiRequest(win, value, kind, messages, signal) {
+export async function apiRequest(win, value, kind, messages, signal, observe) {
   const config = validateConfig(value, kind !== 'models'), controller = new AbortController();
   const abort = () => controller.abort(); signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
@@ -71,9 +71,11 @@ export async function apiRequest(win, value, kind, messages, signal) {
       headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify({ model: config.model, messages, temperature: config.temperature, max_tokens: kind === 'test' ? 64 : config.maxTokens, stream: false });
     }
+    if (kind === 'reply') observe?.({body: options.body});
     let response;
     try { response = await win.fetch(`${config.baseUrl}/${kind === 'models' ? 'models' : 'chat/completions'}`, options); }
     catch { throw Error(controller.signal.aborted ? (timedOut ? `请求超过 ${config.timeoutSeconds} 秒，已停止等待` : '已停止回复') : '连接失败，请检查地址、网络及接口是否允许浏览器跨域访问'); }
+    observe?.({httpStatus: response.status});
     if (!response.ok && kind !== 'models') {
       if (response.status === 413) throw Error('接口拒绝了请求大小，请减少开启的预设或参考资料');
       if ([400,422].includes(response.status)) {
@@ -97,6 +99,14 @@ export async function apiRequest(win, value, kind, messages, signal) {
       return [...new Set(data.data.map(item => item?.id).filter(id => typeof id === 'string' && id.length && id.length <= 200))].sort();
     }
     const choice = data?.choices?.[0];
+    if (observe) {
+      const message = choice?.message;
+      observe({
+        content: typeof message?.content === 'string' ? message.content : '',
+        reasoning: [message?.reasoning_content, message?.reasoning].find(value => typeof value === 'string' && value.trim()) || '',
+        finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : '',
+      });
+    }
     if (choice?.finish_reason === 'length') throw Error('回复达到输出上限，未保存残缺内容；可调高输出长度后重新请求');
     if (!choice?.message || choice.message.tool_calls?.length || choice.message.function_call) throw Error('接口没有返回普通文字回复');
     const reply = visibleReply(choice.message);

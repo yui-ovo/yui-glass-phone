@@ -64,22 +64,30 @@ export function importPreset(raw){
   if(text(v.author,200,true))p.attribution.push('作者：'+v.author);
   if(Array.isArray(v.credits))for(const c of v.credits.slice(0,20))if(record(c))p.attribution.push([c.name,c.author].filter(x=>typeof x==='string').join(' · ').slice(0,300));
  }
- const seen=new Set(), noteOwners=new Map();
+ const seen=new Set(), noteOwners=new Map(), groups=[];
+ let grouped=false;
  for(const b of v.blocks){
   if(!record(b)||b.enabled!==undefined&&typeof b.enabled!=='boolean')throw Error('存在无效条目');if(seen.has(b.id))report.push('重复条目 ID 已分配新 ID');seen.add(b.id);
+  if(v.__nuojijiChatPreset===true && (b.type==='group'||b.type==='groupEnd')){
+   grouped=true;
+   if(b.type==='group')groups.push(b.enabled!==false);
+   else groups.pop();
+   continue;
+  }
   if(b.type==='marker'){
    const key=String(b.key||b.id||'未知').slice(0,100);
    if(key==='format'){report.push('format 使用 Yui 固定功能协议，不读取原手机内置正文');continue;}
    p.unsupported.push(('未映射占位项：'+key+(b.thinkingCustom ? '（其专用思考设置未导入）' : '（原文件没有提示词正文）')).slice(0,500));continue;
   }
   if(!(b.type==='text'||v.__nuojijiChatPreset===true&&b.type==='custom')||typeof b.content!=='string')throw Error('未知条目类型或缺少文字正文，尚未导入');
-  const name=String(b.name||b.title||'导入条目').slice(0,100),block={...textBlock(name,b.content),role:b.role||'system',enabled:b.enabled!==false};
+  const name=String(b.name||b.title||'导入条目').slice(0,100),block={...textBlock(name,b.content),role:b.role||'system',enabled:b.enabled!==false&&!groups.includes(false)};
   const noteStart=p.unsupported.length;
   if(v.__nuojijiChatPreset && b.injection && (b.injection.position!=='relative'||Number(b.injection.depth)!==0)){block.enabled=false;p.unsupported.push('条目“'+name+'”的深度位置不支持；文字保留为关闭条目，请编辑确认');}
   if(unknownVariables(b.content)){block.enabled=false;p.unsupported.push('条目“'+name+'”含未解析变量；关闭导入，请替换为实际文字');}
   for(let i=noteStart;i<p.unsupported.length;i++)noteOwners.set(i,block.id);
   p.blocks.push(block);
  }
+ if(grouped)report.push('分组已展开为按原顺序排列的文字条目；关闭分组内的条目保持关闭');
  if(v.__nuojijiChatPreset && v.randomHeader?.variants?.length)report.push('原应用的随机开头（'+v.randomHeader.variants.length+' 个候选）未导入');
  if(v.__nuojijiChatPreset && v.blocks.some(b=>b.note))report.push('原应用的条目备注未导入');
  if(v.regexRules?.length)report.push('附带正则未执行或安装，请在原应用查看用途');if(record(v.params)&&Object.keys(v.params).length)report.push('附带模型参数未覆盖当前 API 设置');

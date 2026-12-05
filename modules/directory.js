@@ -1,3 +1,4 @@
+import { requestLogPage } from './request-log.js';
 import { presetSettings } from './preset-editor.js';
 import { clone, displayName, newPerson, newAccount, sameJson } from './contacts.js';
 import { createFriendBridge } from './friend-bridge.js';
@@ -255,6 +256,9 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
   }
   function render(target) {
     route = target; clearEditor(); clearMessageView?.(); clearMessageView = undefined;
+    if (target === 'request-log') {
+      const view = requestLogPage({ base, el, button, messenger }); clearMessageView = view.dispose; return view.wrap;
+    }
     if (target === 'preset-settings') { const view = presetSettings({win,profiles:host,base,el,button}); editor=view.editor; return view.wrap; }
     if (target === 'ai-settings') { const view = apiSettings({ win, base, el, button, openPresets:()=>go('preset-settings') }); editor = view.editor; return view.wrap; }
     if (target === 'moments') { const { wrap, scroll } = base('朋友圈'); empty(scroll, '朋友圈功能尚未接入'); return wrap; }
@@ -359,7 +363,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     navigate(route, false, true);
     notify(hadDraft ? '聊天已切换，未保存修改已取消' : '已切换到当前存档');
   });
-  return { render, inlineAssets, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
+  return { render, inlineAssets, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'request-log', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
     suspend() { editor?.suspend?.(); },
     dirty: () => !!editor?.dirty() || messenger.dirty(),
     leave(force = false) { if (!force && editor?.saving()) { notify('正在保存，请稍候'); return false; } if (!force && editor?.dirty() && !win.confirm('资料尚未保存，放弃修改并离开？')) return false; clearEditor(); clearMessageView?.(); clearMessageView = undefined; return true; },

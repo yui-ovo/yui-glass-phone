@@ -38,7 +38,7 @@ try {
       if(req.url().endsWith('/models')){await route.fulfill({json:{data:[{id:'fixture-chat'}]}});return;}
       requests.push(req.postDataJSON());
       if(mode==='delay')await new Promise(r=>release=r);
-      await route.fulfill({json:{choices:[{message:{content:'你好🙂\n<img src=x onerror="alert(1)">'},finish_reason:'stop'}]}}).catch(()=>{});
+      await route.fulfill({json:{choices:[{message:{reasoning_content:'接口单独返回的说明',content:'<think>标签里的说明</think>你好🙂\n<img src=x onerror="alert(1)">'},finish_reason:'stop'}]}}).catch(()=>{});
     });
     await page.goto(base+'/preview.html');
     await page.evaluate(()=>{profileMock.cards['0'].data={name:'卡标题',description:'这是来源卡资料'};profileMock.worlds={'设定书':{entries:{1:{uid:1,comment:'线上习惯',content:'喜欢简短文字'},2:{uid:2,comment:'无关支线',content:'不得发出这段资料'}}}};});
@@ -64,6 +64,15 @@ try {
     assert.equal(await page.locator('.sp-message-bubble-cv2 img').count(),0);assert.equal(await page.locator('.real-messages .sp-message-cv2:not(.self)').count(),1);
     await wait(async()=>!(await page.locator('.pending-message').count()),'confirmed reply');
     if(!tt)await page.screenshot({path:path.join(root,'test-results/ai-chat.png')});
+    await home(page);await b(page,'打开设置').click();await b(page,'请求记录').click();
+    const panel=name=>page.locator('details').filter({has:page.getByText(name,{exact:true})});
+    await page.getByText('实际发送的请求体',{exact:true}).click();
+    assert.deepEqual(JSON.parse(await panel('实际发送的请求体').locator('pre').innerText()),requests.at(-1));
+    assert.equal(await panel('接口返回的思考内容').locator('pre').textContent(),'接口单独返回的说明');
+    assert((await panel('接口返回的消息原文').locator('pre').textContent()).includes('<think>标签里的说明</think>'));
+    assert(!(await page.locator('.directory-scroll').textContent()).includes('fixture-only-key'));
+    await b(page,'清除记录').click();assert.equal(await page.locator('.profile-trace pre').allTextContents().then(a=>a.join('')),'');
+    await openChat(page);assert(!(await bubbles(page).last().innerText()).includes('说明'));
     const original=await histories(page,tt);await b(page,'返回').click();assert((await b(page,'打开聊天：小晴').textContent()).includes('你好'));await b(page,'打开聊天：小晴').click();
     mode='delay';await b(page,'让对方回复').click();await wait(()=>requests.length===3,'delayed API');await input(page).fill('后来输入的草稿');release();await wait(async()=>!(await b(page,'灵动岛：停止回复').count()),'completed');assert.equal(await input(page).inputValue(),'后来输入的草稿');assert.equal(await bubbles(page).count(),3);await input(page).fill('');
     await b(page,'让对方回复').click();await wait(()=>requests.length===4,'cancel API');await b(page,'聊天资料').click();assert(await page.getByLabel('人物名字',{exact:true}).isVisible());await b(page,'灵动岛：停止回复').click();release();await b(page,'取消').click();await page.waitForTimeout(80);assert.equal(await bubbles(page).count(),3);

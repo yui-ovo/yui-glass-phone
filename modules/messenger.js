@@ -11,12 +11,13 @@ import { stampStoryTime } from './phone-clock.js';
 
 // In-memory drafts are scoped to the active archive; only confirmed records enter history.
 export function createMessenger(win, profiles, onReplyState = () => {}) {
+  let lastRequest;
   let epoch = 0, store, history, error = '', reading = false, session, sessionSignal, job, change, library;
   const drafts = new Map(), listeners = new Set();
   const emit = () => { for (const fn of [...listeners]) fn(); };
   const draft = id => { if (!drafts.has(id)) drafts.set(id, { text: '', edit: 0, operation: null, aiError: '', replyAfter: 0, quoteId: undefined, editing: undefined }); return drafts.get(id); };
   function cancelReply(id) {
-    if (job && (!id || job.id === id)) { const cancelled = job; job = undefined; cancelled.controller.abort(); draft(cancelled.id).aiError = '已停止回复'; onReplyState(); emit(); }
+    if (job && (!id || job.id === id)) { const cancelled = job; job = undefined; if (cancelled.log) cancelled.log.state = '已停止回复'; cancelled.controller.abort(); draft(cancelled.id).aiError = '已停止回复'; onReplyState(); emit(); }
   }
   async function refresh(rebase = false) {
     const ticket = epoch, captured = store; reading = true; emit();
@@ -92,7 +93,15 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
       const prompt = assemblePhonePrompt(context, initial, id, config, catalog, preset);
       profiles.assertSession(captured, signal);
       if (!sameJson(replyContext(win, fresh.book, person), context)) throw Error('参考资料已变化，请重新请求回复');
-      const text = await apiRequest(win, config, 'reply', prompt, controller.signal);
+      const log = {person: person.remark || person.name, time: Date.now(), state: '等待接口回复'};
+      task.log = log;
+      const text = await apiRequest(win, config, 'reply', prompt, controller.signal, update => {
+        if (!current()) return;
+        if (update.body) lastRequest = log;
+        if (lastRequest !== log) return;
+        Object.assign(log, update); emit();
+      });
+      log.state = '接口已回复';
       if (!current()) return;
       if(win.localStorage.getItem(PRESETS_KEY)!==presetState.raw)throw Error('聊天预设已变化，本次回复未保存，请重新请求');
       const currentConfig=readConfig(win);if(presetState.raw===null&&(currentConfig.prompt!==config.prompt||currentConfig.frontPrompt!==config.frontPrompt))throw Error('原有提示词已变化，本次回复未保存');
@@ -116,7 +125,7 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
       if(win.localStorage.getItem(PRESETS_KEY)!==presetState.raw){state.operation=null;throw Error('聊天预设已变化，本次回复未保存，请重新请求');}
       job = undefined; onReplyState();
       await execute(id); // Saving retries reuse this reply, never call AI again.
-    } catch (e) { if (current()) state.aiError = e.message || '回复失败，请重试'; }
+    } catch (e) { if (current()) { state.aiError = e.message || '回复失败，请重试'; if (task.log) task.log.state = state.aiError; } }
     finally { signal.removeEventListener('abort', abort); if (job === task) { job = undefined; onReplyState(undefined,state.aiError); } if (ticket === epoch) emit(); }
   }
   function deliver(id, payloads, settlements = [], clearAttachment) {
@@ -128,9 +137,11 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
   }
   return {
     async bind(value, signal) {
-      cancelReply(); epoch++; drafts.clear(); change = undefined; history = undefined; error = ''; reading = false; session = value; sessionSignal = signal;
+      cancelReply(); lastRequest = undefined; epoch++; drafts.clear(); change = undefined; history = undefined; error = ''; reading = false; session = value; sessionSignal = signal;
       store = createMessageStore(win, profiles, value, signal); library = createStickerLibrary(win, value.account); await refresh();
     },
+    lastRequest: () => lastRequest,
+    clearRequest() { lastRequest = undefined; emit(); },
     history: () => history,
     status: () => ({ error, reading, generating: job?.id, change }), draft,
     requestReply, cancelReply, syncStory:()=>syncPhoneChanges(win), library: () => library, sessionSignal: () => sessionSignal,
@@ -162,6 +173,6 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
     async endSend(id) { const state = draft(id), op = state.operation, ticket = epoch; if (!op || op.busy) return; await refresh(); if (ticket === epoch && state.operation === op && history) { state.operation = null; emit(); } },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     dirty: () => !!job || !!change || [...drafts.values()].some(d => d.text.length || d.operation || d.editing || d.quoteId || d.sendingSticker || d.attachment && (d.attachment.busy || d.attachment.narrationText || d.attachment.amount || d.attachment.note || d.attachment.urls || d.attachment.description || d.attachment.files?.length || Object.keys(d.attachment.assetEdits || {}).length || Object.keys(d.attachment.groupDrafts || {}).length || d.attachment.fileDescriptions?.length || d.attachment.newCategory)),
-    reset() { cancelReply(); onReplyState(); epoch++; drafts.clear(); change = undefined; store = undefined; history = undefined; reading = false; error = ''; listeners.clear(); },
+    reset() { cancelReply(); lastRequest = undefined; onReplyState(); epoch++; drafts.clear(); change = undefined; store = undefined; history = undefined; reading = false; error = ''; listeners.clear(); },
   };
 }

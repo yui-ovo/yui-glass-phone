@@ -5,6 +5,12 @@ import {assemblePhonePrompt} from '../modules/reply-prompt.js';
 import {defaultConfig} from '../modules/ai.js';
 import {newHistory} from '../modules/messages.js';
 const storage=()=>{const data=new Map();return {data,localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)}};};
+test('nuopreset group markers flatten in order and respect disabled groups',()=>{
+ const custom=(name,enabled=true)=>({type:'custom',id:name,name,enabled,content:name});
+ const blocks=[{type:'groupEnd'},custom('开头'),{type:'group',enabled:false},custom('组内'),{type:'group'},custom('嵌套'),{type:'groupEnd'},{type:'groupEnd'},custom('结尾'),custom('关闭',false)];
+ const {preset}=importPreset(JSON.stringify({__nuojijiChatPreset:true,mode:'online',name:'分组',blocks}));
+ assert.deepEqual(preset.blocks.map(b=>[b.name,b.enabled]),[['开头',true],['组内',false],['嵌套',false],['结尾',true],['关闭',false]]);
+});
 test('legacy prompts migrate in memory without touching API storage; builtin locked; export contains no credentials',()=>{
  const win=storage();win.data.set('yui-glass-phone.ai.v1','original credentials');const l=readPresets(win,{frontPrompt:'前置',prompt:'我的风格'});assert.equal(l.raw,null);assert.deepEqual(presetMessages(selectedPreset(l.library)).map(m=>m.content),['前置','我的风格']);assert.equal(win.data.size,1);
  const saved=savePresets(win,l.library,null);assert.equal(readPresets(win).library.activeId,saved.library.activeId);assert.equal(win.data.get('yui-glass-phone.ai.v1'),'original credentials');assert(!exportPreset(selectedPreset(l.library)).includes('credentials'));
