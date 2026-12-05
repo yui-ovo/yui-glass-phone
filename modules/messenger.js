@@ -10,13 +10,13 @@ import { readConfig, replyContext, apiRequest } from './ai.js';
 import { stampStoryTime } from './phone-clock.js';
 
 // In-memory drafts are scoped to the active archive; only confirmed records enter history.
-export function createMessenger(win, profiles) {
+export function createMessenger(win, profiles, onReplyState = () => {}) {
   let epoch = 0, store, history, error = '', reading = false, session, sessionSignal, job, change, library;
   const drafts = new Map(), listeners = new Set();
   const emit = () => { for (const fn of [...listeners]) fn(); };
   const draft = id => { if (!drafts.has(id)) drafts.set(id, { text: '', edit: 0, operation: null, aiError: '', replyAfter: 0, quoteId: undefined, editing: undefined }); return drafts.get(id); };
   function cancelReply(id) {
-    if (job && (!id || job.id === id)) { const cancelled = job; job = undefined; cancelled.controller.abort(); draft(cancelled.id).aiError = '已停止回复'; emit(); }
+    if (job && (!id || job.id === id)) { const cancelled = job; job = undefined; cancelled.controller.abort(); draft(cancelled.id).aiError = '已停止回复'; onReplyState(); emit(); }
   }
   async function refresh(rebase = false) {
     const ticket = epoch, captured = store; reading = true; emit();
@@ -65,17 +65,17 @@ export function createMessenger(win, profiles) {
     finally { if (ticket === epoch) { op.busy = false; emit(); } }
   }
   function mutate(id, kind, ids, text, expectedRevision, persistent) {
-    ensureMutable(); cancelReply();
+    ensureMutable();
     const value = createChange(history, id, kind, ids, text, persistent); if (expectedRevision !== undefined) value.expectedRevision = expectedRevision;
     change = { value, busy: false, error: '' }; void executeChange();
   }
   async function requestReply(id) {
     const state = draft(id);
     if (!history || reading || job || state.text.trim() || Date.now() < state.replyAfter) return;
-    if (change || state.editing || state.quoteId) { state.aiError = '请先保存或取消编辑，并处理输入框中的引用'; emit(); return; }
-    if ([...drafts.values()].some(d => d.operation)) { state.aiError = '还有未确认保存的消息，请先回到对应会话核对并重试'; emit(); return; }
+    if (change || state.editing || state.quoteId) { state.aiError = '请先保存或取消编辑，并处理输入框中的引用'; onReplyState(undefined,state.aiError); emit(); return; }
+    if ([...drafts.values()].some(d => d.operation)) { state.aiError = '还有未确认保存的消息，请先回到对应会话核对并重试'; onReplyState(undefined,state.aiError); emit(); return; }
     const ticket = epoch, captured = session, signal = sessionSignal;
-    const controller = new AbortController(), task = { id, controller }; job = task; state.aiError = ''; emit();
+    const controller = new AbortController(), task = { id, controller }; job = task; state.aiError = ''; onReplyState(() => { if (job === task) cancelReply(id); }); emit();
     const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true });
     const current = () => ticket === epoch && job === task && !controller.signal.aborted;
     try {
@@ -114,10 +114,10 @@ export function createMessenger(win, profiles) {
         state.operation = { delivery, message: delivery.messages[0], busy: false, error: '' };
       } else state.operation = { message: stampStoryTime(win,fresh.book,createReply(history.archiveId, id, parsed.messages[0].text, (history.messages.at(-1)?.sequence || 0) + 1)), revision: history.revision, busy: false, error: '' };
       if(win.localStorage.getItem(PRESETS_KEY)!==presetState.raw){state.operation=null;throw Error('聊天预设已变化，本次回复未保存，请重新请求');}
-      job = undefined;
+      job = undefined; onReplyState();
       await execute(id); // Saving retries reuse this reply, never call AI again.
     } catch (e) { if (current()) state.aiError = e.message || '回复失败，请重试'; }
-    finally { signal.removeEventListener('abort', abort); if (job === task) job = undefined; if (ticket === epoch) emit(); }
+    finally { signal.removeEventListener('abort', abort); if (job === task) { job = undefined; onReplyState(undefined,state.aiError); } if (ticket === epoch) emit(); }
   }
   function deliver(id, payloads, settlements = [], clearAttachment) {
     ensureMutable(); if (job) throw Error('请先停止正在生成的回复');
@@ -141,7 +141,7 @@ export function createMessenger(win, profiles) {
     sendTransfer(id, amount, note) { const state = draft(id); deliver(id, [transferPayload(amount, note)], [], {edit: state.attachment?.edit}); },
     addNarration(id,text,persistent){const state=draft(id),op=deliver(id,[narrationPayload(text,persistent)]);op.clearNarration={edit:state.attachment?.narrationEdit};},
     settleTransfer(id, messageId, action) { deliver(id, [], [{messageId, action}]); },
-    beginEdit(id, messageId) { ensureMutable(); const m = history.messages.find(m => m.messageId === messageId && m.conversationId === conversationId(id)); if (!m) throw Error('找不到原消息'); if (!['text','narration'].includes(kindOf(m))) throw Error('只能编辑文字和旁白'); cancelReply(); draft(id).editing = { messageId, text: m.text, revision: history.revision,...(m.narration?{persistent:m.narration.persistent}:{}) }; emit(); },
+    beginEdit(id, messageId) { ensureMutable(); const m = history.messages.find(m => m.messageId === messageId && m.conversationId === conversationId(id)); if (!m) throw Error('找不到原消息'); if (!['text','narration'].includes(kindOf(m))) throw Error('只能编辑文字和旁白'); draft(id).editing = { messageId, text: m.text, revision: history.revision,...(m.narration?{persistent:m.narration.persistent}:{}) }; emit(); },
     editScene(id,persistent){const state=draft(id);if(state.editing&&typeof state.editing.persistent==='boolean'&&!change)state.editing.persistent=persistent;},
     editInput(id, text) { const state = draft(id); if (state.editing && !change) state.editing.text = text; },
     cancelEdit(id) { if (change) return; draft(id).editing = undefined; emit(); },
@@ -162,6 +162,6 @@ export function createMessenger(win, profiles) {
     async endSend(id) { const state = draft(id), op = state.operation, ticket = epoch; if (!op || op.busy) return; await refresh(); if (ticket === epoch && state.operation === op && history) { state.operation = null; emit(); } },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     dirty: () => !!job || !!change || [...drafts.values()].some(d => d.text.length || d.operation || d.editing || d.quoteId || d.sendingSticker || d.attachment && (d.attachment.busy || d.attachment.narrationText || d.attachment.amount || d.attachment.note || d.attachment.urls || d.attachment.description || d.attachment.files?.length || Object.keys(d.attachment.assetEdits || {}).length || Object.keys(d.attachment.groupDrafts || {}).length || d.attachment.fileDescriptions?.length || d.attachment.newCategory)),
-    reset() { cancelReply(); epoch++; drafts.clear(); change = undefined; store = undefined; history = undefined; reading = false; error = ''; listeners.clear(); },
+    reset() { cancelReply(); onReplyState(); epoch++; drafts.clear(); change = undefined; store = undefined; history = undefined; reading = false; error = ''; listeners.clear(); },
   };
 }

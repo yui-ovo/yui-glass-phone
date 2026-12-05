@@ -8,7 +8,7 @@ import { kindOf, summary, money, transferState, currentScene } from './rich-mess
 
 // Gray glass cv2 markup comes from the user's original regex/chat skin.
 // Every name and message is a text node, never executable regex output/HTML.
-export function mountConversation({ wrap, scroll, person, self, messenger, el, button, avatar, icon, onReplyState }) {
+export function mountConversation({ wrap, scroll, person, self, messenger, el, button, avatar, icon }) {
   scroll.classList.add('chat-scroll', 'real-messages');
   const quoteDraft = el('div', 'message-quote-preview'); quoteDraft.hidden = true;
   const feedback = el('p', 'message-feedback'); feedback.setAttribute('role', 'status');
@@ -23,8 +23,7 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
   const send = button('', () => {
     if (composing) return;
     try {
-      if (messenger.status().generating === person.id) messenger.cancelReply(person.id);
-      else if (messenger.draft(person.id).text.trim()) messenger.submit(person.id);
+      if (messenger.draft(person.id).text.trim()) messenger.submit(person.id);
       else if (Date.now() < messenger.draft(person.id).replyAfter) feedback.textContent = '消息已发送，稍后再点飞机让对方回复';
       else void messenger.requestReply(person.id);
     } catch (e) { feedback.textContent = e.message; }
@@ -42,11 +41,10 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
     const state = messenger.draft(person.id), size = [...state.text].length;
     const status = messenger.status();
     const generating = status.generating === person.id;
-    send.disabled = !generating && (composing || size > MAX_TEXT || !!state.operation || !!status.change || !!state.editing || !messenger.history() || status.reading || !!status.generating);
-    const label = generating ? '停止回复' : state.text.trim() ? '发送' : '让对方回复';
-    send.innerHTML = icon(generating ? 'stop' : 'send');
+    send.disabled = (composing || size > MAX_TEXT || !!state.operation || !!status.change || !!state.editing || !messenger.history() || status.reading || !!status.generating);
+    const label = generating ? '正在回复' : state.text.trim() ? '发送' : '让对方回复';
+    send.innerHTML = icon('send');
     send.setAttribute('aria-label', label); send.title = label; send.classList.toggle('is-generating', generating);
-    onReplyState?.(generating ? () => messenger.cancelReply(person.id) : undefined, state.aiError);
     count.textContent = `${size} / ${MAX_TEXT}`;
     count.hidden = size < MAX_TEXT * .9 || size > MAX_TEXT;
     if (size > MAX_TEXT) feedback.textContent = `每条消息最多 ${MAX_TEXT} 个字符，请缩短后发送`;
@@ -139,5 +137,5 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
   const actions = createMessageActions({wrap, scroll, person, messenger, el, button, repaint: paint});
   const attachments = createAttachments({wrap, person, messenger, el, button});
   const unsubscribe = messenger.subscribe(paint); paint();
-  return () => { active = false; observer.disconnect(); unsubscribe(); actions.dispose(); attachments.dispose(); messenger.cancelReply(person.id); onReplyState?.(); };
+  return () => { active = false; observer.disconnect(); unsubscribe(); actions.dispose(); attachments.dispose(); };
 }

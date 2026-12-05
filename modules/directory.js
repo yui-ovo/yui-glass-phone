@@ -21,9 +21,9 @@ import { clockDisplay } from './phone-clock.js';
 // All profile content uses textContent/value. HTML is reserved for fixed shell icons.
 export function createDirectory({ window: win, document: doc, navigate, icon, notify, onReplyState }) {
   const host = createProfileHost(win);
-  const messenger = createMessenger(win, host);
+  const messenger = createMessenger(win, host, onReplyState);
   const friendBridge=createFriendBridge(win,host,notify);
-  const storyBridge = createStoryBridge(win, host, notify, () => {if(session){messenger.cancelReply();return messenger.refresh();}});
+  const storyBridge = createStoryBridge(win, host, notify, () => {if(session)return messenger.refresh();});
   let clearMessageView;
   let session, selected, route = 'home', loadError = '', loading = false, dead = false;
   let generation = 0, controller = new AbortController(), editor, lastFormRoute = 'people', chatBack = 'messages';
@@ -264,7 +264,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       if (loadError) scroll.append(button('重新读取', () => { loadError = ''; void load(); navigate(route, false, true); }));
       else void load(); return wrap;
     }
-    if(target==='friends'){const view=friendPage({win,host,session,signal:controller.signal,base,el,button,go,onSaved:()=>{friendBridge.clear();messenger.cancelReply();}});editor=view.editor;return view.wrap;}
+    if(target==='friends'){const view=friendPage({win,host,session,signal:controller.signal,base,el,button,go,onSaved:()=>friendBridge.clear()});editor=view.editor;return view.wrap;}
     if (target === 'details') return editorPage();
     if (target === 'clock-settings' || target === 'supplement-settings') {const view=storySettings({win,host,session,signal:controller.signal,base,el,button,bridge:storyBridge,kind:target==='clock-settings'?'clock':'supplement'});editor=view.editor;return view.wrap;}
     if (target === 'contact-card') return contactCard();
@@ -303,7 +303,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       const person = session.book.people.find(p => p.id === selected && p.relation.friend && !p.deletedAt);
       const more = button('', () => { lastFormRoute = 'chat'; go('details'); }, 'icon-button'); more.setAttribute('aria-label', '聊天资料'); more.innerHTML = icon('more');
       const { wrap, scroll } = base(person ? displayName(person) : '聊天', chatBack, person ? more : undefined);
-      if (person) clearMessageView = mountConversation({wrap, scroll, person, self: session.book.self, messenger, el, button, avatar, icon, onReplyState});
+      if (person) clearMessageView = mountConversation({wrap, scroll, person, self: session.book.self, messenger, el, button, avatar, icon});
       else empty(scroll, '找不到这个好友，请返回联系人');
       return wrap;
     }
@@ -360,7 +360,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     notify(hadDraft ? '聊天已切换，未保存修改已取消' : '已切换到当前存档');
   });
   return { render, inlineAssets, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
-    suspend() { messenger.cancelReply(); editor?.suspend?.(); },
+    suspend() { editor?.suspend?.(); },
     dirty: () => !!editor?.dirty() || messenger.dirty(),
     leave(force = false) { if (!force && editor?.saving()) { notify('正在保存，请稍候'); return false; } if (!force && editor?.dirty() && !win.confirm('资料尚未保存，放弃修改并离开？')) return false; clearEditor(); clearMessageView?.(); clearMessageView = undefined; return true; },
     dispose() { dead = true; generation++; clearEditor(); clearMessageView?.(); storyBridge.dispose(); friendBridge.dispose(); messenger.reset(); controller.abort(); unsubscribe(); host.dispose(); },
