@@ -22,7 +22,7 @@ const passed = [];
 async function until(check, label) { const end = Date.now() + 6000; while (Date.now() < end) { if (await check()) return; await new Promise(r => setTimeout(r, 30)); } throw Error(`Timed out: ${label}`); }
 const b = (page, name) => page.getByRole('button', { name, exact: true });
 async function start(tt = false, suffix = '') {
-  const context = await browser.newContext({ viewport: { width: 393, height: 740 } });
+  const context = await browser.newContext({ viewport: { width: 393, height: 740 }, hasTouch: true });
   const page = await context.newPage();
   page.setDefaultTimeout(5000); const errors = []; page.on('pageerror', e => errors.push(e.message)); page.errors = errors;
   await page.addInitScript({ content: await readFile(path.join(root, 'tests/profile-mock.js'), 'utf8') });
@@ -155,7 +155,16 @@ try {
     const avatarBounds=await p.locator('.real-messages .avatar').last().boundingBox(), bubbleBounds=await bubbles(p).last().boundingBox();
     assert.equal(Math.round(avatarBounds.width),34);assert(Math.abs(bubbleBounds.y-avatarBounds.y-4)<1,'bubble starts 4px below avatar');
     await b(p,'返回').click();await b(p,'消息').click();assert((await p.locator('.message-summary').first().textContent()).includes('你好 多行'));assert.equal(await p.locator('.unread').count(),0);
-    await chat(p,'好友乙');assert.equal(await bubbles(p).count(),0);await sendText(p,'相同文字');await sendText(p,'相同文字');assert.equal(await bubbles(p).count(),2);
+    await chat(p,'好友乙');assert.equal(await bubbles(p).count(),0);await textBox(p).fill('相同文字');
+    await textBox(p).evaluate(node=>{node.dataset.blurs='0';node.addEventListener('blur',()=>node.dataset.blurs=String(Number(node.dataset.blurs)+1));});
+    await b(p,'发送').tap();
+    await until(async()=>await textBox(p).inputValue()==='', 'first touch send');
+    assert(await textBox(p).evaluate(node=>node.getRootNode().activeElement===node));
+    await p.keyboard.insertText('相同文字');
+    await b(p,'发送').click();
+    await until(async()=>await textBox(p).inputValue()==='', 'second send without refocusing');
+    assert.equal(await textBox(p).getAttribute('data-blurs'),'0');
+    assert.deepEqual(await bubbles(p).allTextContents(),['相同文字','相同文字']);
     await b(p,'返回').click();await b(p,'消息').click();assert.equal(await p.locator('.contact-row').first().getAttribute('aria-label'),'打开聊天：好友乙');
     await chat(p,'好友甲');await textBox(p).fill('甲未发草稿');await b(p,'返回').click();await chat(p,'好友乙');assert.equal(await textBox(p).inputValue(),'');
     await textBox(p).fill('乙未发草稿');await b(p,'收起手机').click();await b(p,'打开灰玻璃小手机').click();assert.equal(await textBox(p).inputValue(),'乙未发草稿');await textBox(p).fill('');

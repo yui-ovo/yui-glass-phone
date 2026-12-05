@@ -28,6 +28,13 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
       else void messenger.requestReply(person.id);
     } catch (e) { feedback.textContent = e.message; }
   }, 'composer-button send-button');
+  // Keep the textarea and its native IME focused through a pointer send.
+  // Submit on the normal click so a cancelled tap never sends a message.
+  function keepTyping(event) {
+    if (event.button === 0 && input.getRootNode().activeElement === input && input.value.trim()) event.preventDefault();
+  }
+  send.addEventListener('pointerdown', keepTyping);
+  send.addEventListener('mousedown', keepTyping);
   send.innerHTML = icon('send');
   function resizeInput() {
     if (!active || !input.isConnected) return;
