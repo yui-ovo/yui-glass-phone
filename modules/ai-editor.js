@@ -1,4 +1,4 @@
-import { clone, sameJson, validateMaterials } from './contacts.js';
+import { clone, sameJson, validateMaterials, materialsOverBudget } from './contacts.js';
 import { worldbookChoices, importWorldbook, worldbookLabel, phoneWorldbooks, addPhoneWorldbook, removePhoneWorldbook } from './worldbooks.js';
 import { AI_KEY, DEFAULT_PROMPT, defaultConfig, readConfig, saveConfig, apiRequest, currentPersona, materialKey, worldEntries, materialSnapshot } from './ai.js';
 
@@ -60,16 +60,21 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
   picker.append(books, add);
   const file = el('input', 'worldbook-file'); file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true; file.setAttribute('aria-label', '导入世界书文件');
   const isCurrent = () => active && current();
-  const selectedItem = entry => (draft.roleplayMaterials || []).find(item => materialKey(item) === materialKey(entry));
-  const included = entry => !!selectedItem(entry) && !(draft.aiExcludedMaterials || []).includes(materialKey(entry));
+  let snapshots, exclusions;
+  function indexSelection() {
+    snapshots = new Map((draft.roleplayMaterials || []).map(item => [materialKey(item), item]));
+    exclusions = new Set(draft.aiExcludedMaterials || []);
+  }
+  const selectedItem = entry => snapshots.get(materialKey(entry));
   const changed = message => { status.textContent = message + '，保存人物后生效'; notice.textContent = status.textContent; };
-  section.append(el('summary', '', 'AI 回复参考 · 世界书'), el('p', 'profile-help', '先添加世界书，再展开勾选用于手机回复的条目。保存人物后生效；移除只影响此人物的小手机参考，酒馆原书不变。'));
+  section.append(el('summary', '', 'AI 回复参考 · 世界书'), el('p', 'profile-help', '添加当前角色世界书时，自动勾选原书已开启且有内容的条目。可以单独调整此人物的手机参考，保存人物后生效。'));
   function refresh() {
-    const selected = (draft.roleplayMaterials || []).filter(included);
+    indexSelection();
+    const selected = [...snapshots.values()].filter(item => !exclusions.has(materialKey(item)));
     summary.textContent = '已选 ' + selected.length + ' 条 · 共 ' + selected.reduce((n, item) => n + item.content.length, 0) + ' 字';
     for (const check of section.querySelectorAll('[data-material-key]')) {
-      const item = (draft.roleplayMaterials || []).find(item => materialKey(item) === check.dataset.materialKey);
-      check.checked = !!item && included(item); check.disabled = busy || check.dataset.empty === 'true';
+      const key = check.dataset.materialKey;
+      check.checked = snapshots.has(key) && !exclusions.has(key); check.disabled = busy || check.dataset.empty === 'true';
     }
     for (const control of section.querySelectorAll('button,select,input[type=file]')) control.disabled = busy;
     for (const count of saved.querySelectorAll('[data-world-count]')) {
@@ -103,14 +108,19 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
         }
         if (!valid() || !linked) return;
         const key = materialKey(linked), excluded = new Set(draft.aiExcludedMaterials || []);
-        wanted ? excluded.delete(key) : excluded.add(key); draft.aiExcludedMaterials = [...excluded];
+        if (!wanted && materialsOverBudget(draft.roleplayMaterials)) {
+          draft.roleplayMaterials = draft.roleplayMaterials.filter(item => materialKey(item) !== key);
+          excluded.delete(key);
+        } else if (wanted) excluded.delete(key);
+        else excluded.add(key);
+        draft.aiExcludedMaterials = [...excluded];
         changed('参考条目已修改');
       });
     };
     line.append(check, detail); return line;
   }
   function renderBooks() {
-    saved.replaceChildren();
+    indexSelection(); saved.replaceChildren();
     const list = phoneWorldbooks(draft);
     if (!list.length) saved.append(el('p', 'profile-help', '尚未添加世界书'));
     for (const book of list) {
@@ -123,6 +133,7 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
       for (const item of draft.roleplayMaterials || []) if (item.world === book.world && !keys.has(materialKey(item))) entries.push(item);
       const tools = el('div', 'worldbook-book-tools');
       if (book.kind !== 'file') tools.append(button('读取条目', () => void readBook(book), 'worldbook-source'));
+      if (book.kind === 'current') tools.append(button('沿用原书开关', () => void readBook(book, true), 'worldbook-source'));
       const remove = button('移除', () => { if (!busy && isCurrent()) { confirm.hidden = false; remove.hidden = true; } }, 'worldbook-remove'); remove.setAttribute('aria-label', '移除世界书：' + worldbookLabel(book.world));
       const confirm = el('div', 'worldbook-remove-confirm'); confirm.hidden = true;
       confirm.append(el('p', 'profile-help', '从此人物的手机参考中移除整本书及已选条目？'), button('确认移除', () => {
@@ -144,13 +155,35 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
     }
     refresh();
   }
-  async function readBook(book) {
+  async function originalSwitches(world, entries) {
+    const enabled = entries.filter(entry => !entry.disabled && entry.content.trim());
+    const inherited = await Promise.all(enabled.map(entry => selectedItem(entry) || materialSnapshot(win, entry, { draft: true })));
+    const other = (draft.roleplayMaterials || []).filter(item => item.world !== world);
+    const otherKeys = new Set(other.map(materialKey));
+    return {
+      roleplayMaterials: [...other, ...inherited],
+      aiExcludedMaterials: (draft.aiExcludedMaterials || []).filter(key => otherKeys.has(key)),
+    };
+  }
+  function switchesApplied() {
+    changed(materialsOverBudget(draft.roleplayMaterials)
+      ? '已沿用原书开关，超出人物快照容量，请先取消部分勾选'
+      : '已沿用原书开关，可取消手机用不到的条目');
+  }
+  async function readBook(book, inherit = false) {
     await work(async valid => {
       notice.textContent = '正在读取世界书条目…';
       const available = await worldbookChoices(win); if (!valid()) return;
       if (![...available.current, ...available.unbound].includes(book.world)) throw Error(available.warning || '此书已不可用或绑定其他角色；已选快照保留，可移除关联');
+      if (inherit && !available.current.includes(book.world)) throw Error('这本书已不属于当前角色，保留现有选择');
       const entries = await worldEntries(win, book.world); if (!valid()) return;
-      cache.set(book.world, entries); loaded.add(book.world); renderBooks(); notice.textContent = '条目已读取，请勾选需要的内容。原有快照保持不变。';
+      if (inherit) {
+        const selection = await originalSwitches(book.world, entries); if (!valid()) return;
+        Object.assign(draft, selection);
+      }
+      cache.set(book.world, entries); loaded.add(book.world); renderBooks();
+      if (inherit) { switchesApplied(); return; }
+      notice.textContent = '条目已读取，请勾选需要的内容。原有快照保持不变。';
     });
   }
   function browse(kind) {
@@ -170,9 +203,14 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
       if (!available[kind]?.includes(name)) throw Error(available.warning || '这本书的绑定已变化，请重新选择');
       notice.textContent = '正在添加世界书…';
       const entries = await worldEntries(win, name); if (!valid()) return;
+      const selection = kind === 'current' ? await originalSwitches(name, entries) : null;
+      if (!valid()) return;
       addPhoneWorldbook(draft, { world: name, kind: kind === 'current' ? 'current' : 'other' });
+      if (selection) Object.assign(draft, selection);
       cache.set(name, entries); loaded.add(name); opened.add(name); picker.hidden = true;
-      renderBooks(); changed('世界书已添加，请展开勾选条目');
+      renderBooks();
+      if (selection) switchesApplied();
+      else changed('世界书已添加，请展开勾选条目');
     });
   }
   books.onchange = refresh;
@@ -186,7 +224,7 @@ export function materialEditor({ win, scroll, draft, el, button, current, status
     });
   };
   choices.append(button('当前角色世界书', () => browse('current'), 'worldbook-source'), button('添加其他世界书', () => browse('unbound'), 'worldbook-source'), button('导入文件', () => file.click(), 'worldbook-source'));
-  section.append(summary, choices, file, notice, picker, saved, el('p', 'profile-help', '最多添加 30 本书；参考快照最多 20 条、共 4 万字。未勾选条目不发送给 AI。导入文件共限 2 MB，酒馆书的未选正文不复制保存。'));
+  section.append(summary, choices, file, notice, picker, saved, el('p', 'profile-help', '最多添加 30 本书；每个人物可保存 500 条参考快照、共 50 万字。未勾选条目不发送给 AI。导入文件共限 2 MB，酒馆书的未选正文不复制保存。'));
   scroll.append(section); renderBooks();
   return { busy: () => busy, dispose() { active = false; ticket++; } };
 }

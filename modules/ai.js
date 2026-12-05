@@ -161,11 +161,11 @@ export async function worldEntries(win, name) {
   return entries.map(entry => {
     if (!record(entry) || !['string','number'].includes(typeof entry.uid) || typeof entry.content !== 'string') throw Error('世界书条目格式不支持');
     const uid = String(entry.uid); if (ids.has(uid)) throw Error('世界书条目 ID 重复'); ids.add(uid);
-    return { world: name, uid, title: typeof entry.comment === 'string' ? entry.comment : uid, content: entry.content, disabled: !!entry.disable };
+    return { world: name, uid, title: typeof entry.comment === 'string' ? entry.comment : uid, content: entry.content, disabled: !!entry.disable || entry.enabled === false };
   });
 }
-export async function materialSnapshot(win, entry) {
+export async function materialSnapshot(win, entry, options) {
   const hash = await win.crypto.subtle.digest('SHA-256', new TextEncoder().encode(entry.content));
   const item = { world: entry.world, uid: entry.uid, title: entry.title, content: entry.content, fingerprint: 'sha256:' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join(''), confirmedAt: new Date().toISOString() };
-  validateMaterials([item]); return item;
+  validateMaterials([item], options); return item;
 }

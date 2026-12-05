@@ -26,17 +26,22 @@ export function validateAvatar(avatar) {
     if (avatar.value.length > 380000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar.value)) throw Error('头像图片无效或过大');
   } else if (avatar.kind !== 'default' || avatar.value !== '') throw Error('头像类型无效');
 }
-export function validateMaterials(items) {
-  if (!Array.isArray(items) || items.length > 20) throw Error('人物世界书关联资料格式不支持，未保存');
-  const keys = new Set(); let size = 0;
+export const MAX_MATERIALS = 500;
+export const MAX_MATERIAL_CHARS = 500000;
+export function materialsOverBudget(items) {
+  return items.length > MAX_MATERIALS || items.reduce((total, item) => total + item.content.length, 0) > MAX_MATERIAL_CHARS;
+}
+export function validateMaterials(items, { draft = false } = {}) {
+  if (!Array.isArray(items)) throw Error('人物世界书关联资料格式不支持，未保存');
+  const keys = new Set();
   for (const item of items) {
-    if (!record(item) || !string(item.world, 500, true) || !string(item.uid, 100, true) || !string(item.title, 2000) || !string(item.content, 20000, true)
+    if (!record(item) || !string(item.world, 500, true) || !string(item.uid, 100, true) || !string(item.title, 2000) || typeof item.content !== 'string' || !item.content.trim()
       || typeof item.fingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(item.fingerprint) || typeof item.confirmedAt !== 'string' || !Number.isFinite(Date.parse(item.confirmedAt))) throw Error('世界书关联资料无效，已停止保存');
     const key = JSON.stringify([item.world, item.uid]);
     if (keys.has(key)) throw Error('世界书关联重复，已停止保存');
-    keys.add(key); size += item.content.length;
+    keys.add(key);
   }
-  if (size > 40000) throw Error('世界书资料总长度超限，已停止保存');
+  if (!draft && materialsOverBudget(items)) throw Error('人物世界书快照超过 500 条或 50 万字，请取消部分条目或移除用不到的书再保存');
 }
 export function validatePhoneWorldbooks(books) {
   if (!Array.isArray(books) || books.length > 30) throw Error('最多添加 30 本手机世界书');
@@ -87,7 +92,7 @@ export function validateBook(book) {
     if (person.phoneWorldbooks !== undefined) validatePhoneWorldbooks(person.phoneWorldbooks);
     if (person.storyContext !== undefined) validateStoryPolicy(person.storyContext);
     if (person.memoryLink !== undefined) validateMemoryPolicy(person.memoryLink);
-    if (person.aiExcludedMaterials !== undefined && (!Array.isArray(person.aiExcludedMaterials) || person.aiExcludedMaterials.length > 20 || !person.aiExcludedMaterials.every(key => typeof key === 'string' && (person.roleplayMaterials || []).some(item => JSON.stringify([item.world, item.uid]) === key)))) throw Error('世界书排除条目格式无效，已停止保存');
+    if (person.aiExcludedMaterials !== undefined && (!Array.isArray(person.aiExcludedMaterials) || person.aiExcludedMaterials.length > MAX_MATERIALS || !person.aiExcludedMaterials.every(key => typeof key === 'string' && (person.roleplayMaterials || []).some(item => JSON.stringify([item.world, item.uid]) === key)))) throw Error('世界书排除条目格式无效，已停止保存');
   }
   validateFriendFields(book);return book;
 }

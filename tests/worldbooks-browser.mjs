@@ -27,7 +27,8 @@ try{
    p.cards[0].data.extensions.world='当前主书';p.cards[1].data.extensions.world='其他主书';p.cards[1].shallow=true;p.cards[2]={avatar:'unbound.png',shallow:true,data:{extensions:{world:''}}};
    p.worldSettings={world_info:{charLore:[{name:'story',extraBooks:['当前副书']},{name:'other',extraBooks:['其他副书']}]}};
    const entry=(comment,content)=>({entries:{1:{uid:1,comment,content}}});
-   p.worlds={'当前主书':{entries:{1:{uid:1,comment:'人物经历',content:'经历资料'},2:{uid:2,comment:'状态栏',content:'正文状态栏不得发送'}}},'当前副书':entry('补充','补充资料'),'其他主书':entry('保密','其他角色不得读取'),'其他副书':entry('保密2','不得读取2'),'通用书':entry('通用习惯','简短聊天')};
+   p.worlds={'当前主书':{entries:{1:{uid:1,comment:'人物经历',content:'经历资料'},2:{uid:2,comment:'状态栏',content:'正文状态栏不得发送'},3:{uid:3,comment:'关闭条目',content:'禁用',disable:true},4:{uid:4,comment:'空白',content:'  '}}},'当前副书':entry('补充','补充资料'),'其他主书':entry('保密','其他角色不得读取'),'其他副书':entry('保密2','不得读取2'),'通用书':entry('通用习惯','简短聊天')};
+   p.worlds['当前副书'].entries[1].enabled=false;
    p.reads=[];const getContext=window.SillyTavern.getContext;
    window.SillyTavern.getContext=()=>{const ctx=getContext();ctx.loadWorldInfo=async name=>{p.reads.push(name);if(p.delay)await new Promise(r=>p.release=r);return structuredClone(p.worlds[name]);};return ctx;};
   });
@@ -38,7 +39,10 @@ try{
   await page.getByText('AI 回复参考 · 世界书',{exact:true}).click();await b(page,'当前角色世界书').click();await b(page,'添加这本世界书').click();
   await wait(()=>check(page,'参考：当前主书 · 人物经历').count(),'current books');
   assert.deepEqual(await page.getByLabel('选择世界书',{exact:true}).locator('option').allTextContents(),['当前主书','当前副书']);
-  assert.equal(await check(page,'参考：当前主书 · 人物经历').isChecked(),false);
+  assert(await check(page,'参考：当前主书 · 人物经历').isChecked());
+  assert(await check(page,'参考：当前主书 · 状态栏').isChecked());
+  assert.equal(await check(page,'参考：当前主书 · 关闭条目').isChecked(),false);
+  assert(await check(page,'参考：当前主书 · 空白').isDisabled());
   const group=name=>page.locator('.worldbook-book').filter({has:page.locator('.worldbook-name').getByText(name,{exact:true})});
   await group('当前主书').locator(':scope > summary').click();assert.equal(await check(page,'参考：当前主书 · 人物经历').isVisible(),false);await group('当前主书').locator(':scope > summary').click();
   await check(page,'参考：当前主书 · 人物经历').check();await wait(()=>check(page,'参考：当前主书 · 人物经历').isEnabled(),'select experience');
@@ -62,6 +66,13 @@ try{
   if(tt)await page.evaluate(()=>ttMock.fail=false);else await page.evaluate(()=>Storage.prototype.setItem=originalSet);
   await b(page,'取消').click();await page.reload();await b(page,'打开消息').click();await b(page,'打开聊天：测试人物').click();await b(page,'聊天资料').click();
   await page.getByText('AI 回复参考 · 世界书',{exact:true}).click();assert(await page.getByRole('checkbox',{name:/线上语气$/,includeHidden:true}).isChecked());assert.equal(await page.getByRole('checkbox',{name:/线上语气$/,includeHidden:true}).isVisible(),false);await group('当前主书').locator(':scope > summary').click();await wait(()=>check(page,'参考：当前主书 · 状态栏').count(),'reload host entries');assert.equal(await check(page,'参考：当前主书 · 状态栏').isChecked(),false);
+  await group('当前主书').getByRole('button',{name:'读取条目',exact:true}).click();
+  await wait(()=>check(page,'参考：当前主书 · 状态栏').isEnabled(),'refreshed');
+  assert.equal(await check(page,'参考：当前主书 · 状态栏').isChecked(),false);
+  await group('当前主书').getByRole('button',{name:'沿用原书开关'}).click();
+  await wait(()=>check(page,'参考：当前主书 · 状态栏').isChecked(),'explicitly restored');
+  assert.equal(await check(page,'参考：当前主书 · 关闭条目').isChecked(),false);
+  assert(await importedCheck.isChecked());
   await b(page,'添加其他世界书').click();await wait(()=>b(page,'已添加').count(),'dedupe');assert.equal(await b(page,'已添加').isDisabled(),true);
   await group('通用书').locator(':scope > summary').click();await wait(()=>group('通用书').getByRole('button',{name:'移除世界书：通用书'}).isEnabled(),'ready remove');
   await b(page,'移除世界书：通用书').click();await b(page,'保留').click();assert.equal(await group('通用书').count(),1);
@@ -79,6 +90,20 @@ try{
   await group('通用书').locator(':scope > summary').click();await wait(()=>b(page,'移除世界书：通用书').isEnabled(),'remove saved');await b(page,'移除世界书：通用书').click();await b(page,'确认移除').click();await b(page,'保存人物').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'removed saved');
   const removed=await books(page,tt);assert(!removed[0].people[0].phoneWorldbooks.some(x=>x.world==='通用书'));assert(!removed[0].people[0].roleplayMaterials.some(x=>x.world==='通用书'));assert.equal(removed[0].people[0].roleplayMaterials.length,3);
   await page.reload();await b(page,'打开消息').click();await b(page,'打开聊天：测试人物').click();await b(page,'聊天资料').click();await page.getByText('AI 回复参考 · 世界书',{exact:true}).click();assert.equal(await group('通用书').count(),0);assert.equal(await group('当前副书').count(),1);
+  // A large character book can be pared down before saving its inherited switches.
+  await page.evaluate(()=>{profileMock.worlds['当前副书'].entries={
+   1:{uid:1,comment:'长资料',content:'长'.repeat(499999)},
+   2:{uid:2,comment:'保留资料',content:'保留资料'}
+  };});
+  await group('当前副书').locator(':scope > summary').click();
+  await group('当前副书').getByRole('button',{name:'沿用原书开关'}).click();
+  await wait(()=>check(page,'参考：当前副书 · 长资料').isChecked(),'inherited oversized selection');
+  assert(await check(page,'参考：当前副书 · 保留资料').isChecked());
+  await check(page,'参考：当前副书 · 长资料').uncheck();
+  await b(page,'保存人物').click();
+  await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'saved reduced selection');
+  const reduced=(await books(page,tt))[0].people[0].roleplayMaterials;
+  assert.deepEqual(reduced.filter(item=>item.world==='当前副书').map(item=>item.title),['保留资料']);
   assert.deepEqual(errors,[]);console.log('PASS '+(tt?'TT':'ST')+' worldbooks: primary/auxiliary filtering, direct exclusion, import/repeat/invalid, cancel/failed save, refresh, host unchanged, shallow unknown, late switch');await context.close();
  }
 }finally{await browser.close();server.close();}
