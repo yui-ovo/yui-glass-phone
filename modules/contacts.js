@@ -5,11 +5,11 @@ import { validateSyncSettings } from './supplement.js';
 import { validateFriendFields } from './friends.js';
 export const clone = value => structuredClone(value);
 export const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
-export const displayName = person => person.remark.trim() || person.name;
+export const displayName = person => person.remark?.trim() || person.nickname?.trim() || person.name;
 export const newAccount = () => crypto.randomUUID().replaceAll('-', '').slice(0, 12);
-export const newBook = () => ({ version: 1, id: crypto.randomUUID(), revision: 0, people: [], self: { name: '我', account: newAccount(), avatar: { kind: 'default', value: '' } } });
+export const newBook = () => ({ version: 1, id: crypto.randomUUID(), revision: 0, people: [], self: { name: '我', nickname: '', account: newAccount(), avatar: { kind: 'default', value: '' } } });
 export function newPerson(source = { kind: 'manual', name: '手动创建' }, name = '') {
-  return { id: crypto.randomUUID(), source: clone(source), name, remark: '', description: '',
+  return { id: crypto.randomUUID(), source: clone(source), name, nickname: '', remark: '', description: '',
     avatar: { kind: 'default', value: '' }, relation: { known: false, accountKnown: false, friend: false }, account: newAccount() };
 }
 const string = (value, max, required = false) => typeof value === 'string' && value.length <= max && (!required || !!value.trim());
@@ -67,6 +67,10 @@ export function validateBook(book) {
   }
   account(book.self.account);
   if (!string(book.self.name, 80, true)) throw Error('请填写我的名字（最多 80 字）');
+  if (book.self.shareInlineProfiles !== undefined && typeof book.self.shareInlineProfiles !== 'boolean') throw Error('正文名片设置无效');
+  for (const person of [book.self, ...book.people]) {
+    if (person?.nickname !== undefined && !string(person.nickname, 60)) throw Error('微信昵称最多 60 字');
+  }
   validateAvatar(book.self.avatar);
   if (book.phoneClock !== undefined) validateClockSettings(book.phoneClock);
   if (book.storySync !== undefined) validateSyncSettings(book.storySync);

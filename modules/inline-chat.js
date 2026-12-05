@@ -24,14 +24,18 @@ export function parseInlineChat(raw) {
   return { right, left, messages };
 }
 
-function renderThread(doc, thread, stylesheet, avatarFor) {
+function renderThread(host, thread, stylesheet, assets) {
+  const doc = host.ownerDocument;
+  const view = assets?.view?.(thread);
+  const right = view?.right ?? thread.right;
+  const left = right === thread.right ? thread.left : thread.right;
+  const label = key => view?.label(key) ?? (key.startsWith('@') ? '未知联系人' : key);
   const node = (tag, cls, text) => {
     const element = doc.createElement(tag);
     element.className = cls;
     if (text !== undefined) element.textContent = text;
     return element;
   };
-  const host = node('div','yui-inline-thread');
   const shadow = host.attachShadow({mode:'open'});
   const link = doc.createElement('link');
   link.rel = 'stylesheet';
@@ -39,7 +43,7 @@ function renderThread(doc, thread, stylesheet, avatarFor) {
   const layout = doc.createElement('style');
   layout.textContent = ':host { all:initial; display:block; position:static; pointer-events:auto; color-scheme:dark; font:12px/1.5 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif; color:#eeeaf3; margin:10px 0; } .thread { box-sizing:border-box; width:min(100%,390px); margin:0 auto; padding:12px; border:1px solid #ffffff18; border-radius:16px; background:linear-gradient(135deg,#383840,#27272f); } .thread header { margin:0 0 10px; font-size:11px; color:#bbb5c4; text-align:center; overflow-wrap:anywhere; } .thread .sp-message-cv2 { margin:8px 0; } .thread .avatar img { object-fit:cover; width:100%; height:100%; } .thread .transfer-bubble { cursor:default; min-width:0; } .thread .sp-message-bubble-cv2 { overflow-wrap:anywhere; user-select:text; }';
   const section = node('section','thread page-chat real-messages');
-  section.append(node('header','',thread.right+' · '+thread.left));
+  section.append(node('header','',label(right)+' · '+label(left)));
   for (const {time,sender,type,values:[first,second]} of thread.messages) {
     if (type === '提示') {
       const line = node('div','sp-system-row-cv2');
@@ -47,12 +51,13 @@ function renderThread(doc, thread, stylesheet, avatarFor) {
       section.append(line);
       continue;
     }
-    const outgoing = sender === thread.right, side = outgoing ? ' self' : '';
+    const outgoing = sender === right, side = outgoing ? ' self' : '';
     const row = node('div','sp-message-cv2'+side);
     const main = node('div','sp-message-main-cv2'+side);
     const bubble = node('div','sp-message-bubble-cv2'+side);
-    const avatar = avatarFor?.(sender) || node('span','avatar sage',sender.slice(0,1));
-    avatar.title = sender;
+    const name = label(sender);
+    const avatar = assets?.avatar?.(sender, name) || node('span','avatar sage',name.slice(0,1));
+    avatar.title = name;
     if (type === '转账' || type === '红包') {
       bubble.classList.add('transfer-bubble');
       bubble.append(node('span','transfer-caption',type),node('strong','transfer-amount','¥'+first),node('span','transfer-note',second));
@@ -66,13 +71,17 @@ function renderThread(doc, thread, stylesheet, avatarFor) {
       bubble.dataset.sender = sender;
     }
     main.append(bubble);
-    if (type === '引用') main.append(node('div','message-quote',second));
+    if (type === '引用') {
+      const key = [right,left].find(id => second.startsWith(id+'：') || second.startsWith(id+':'));
+      main.append(node('div','message-quote',key ? label(key)+second.slice(key.length) : second));
+    }
     main.append(node('time','message-saved-time',time));
     if (outgoing) row.append(main,avatar); else row.append(avatar,main);
     section.append(row);
   }
   shadow.append(link,layout,section);
-  return host;
+  if (assets?.sticker) for (const bubble of shadow.querySelectorAll('[data-sticker]'))
+    void showInlineSticker(bubble, assets).catch(() => {});
 }
 
 async function showInlineSticker(bubble, assets) {
@@ -102,20 +111,16 @@ export function installInlineChat(doc, stylesheet, loadAssets) {
       if (!code) continue;
       const thread = parseInlineChat(code.textContent);
       if (!thread) continue;
-      const host = renderThread(doc,thread,stylesheet);
+      const host = doc.createElement('div');
+      host.className = 'yui-inline-thread';
       pre.replaceWith(host);
       replacements.set(host,pre);
-      if (loadAssets) {
-        assets ||= loadAssets();
+      if (!loadAssets) renderThread(host,thread,stylesheet);
+      else {
+        assets ||= Promise.resolve().then(loadAssets).catch(() => undefined);
         assets.then(resolver => {
-          if (!resolver || !host.isConnected) return;
-          for (const original of host.shadowRoot.querySelectorAll('.avatar')) {
-            const avatar = resolver.avatar(original.title);
-            if (avatar) { avatar.title = original.title; original.replaceWith(avatar); }
-          }
-          for (const bubble of host.shadowRoot.querySelectorAll('[data-sticker]'))
-            void showInlineSticker(bubble, resolver).catch(() => {});
-        }).catch(() => {}); // A closed or switched archive keeps the initials.
+          if (host.isConnected) renderThread(host,thread,stylesheet,resolver);
+        });
       }
     }
   }
@@ -125,10 +130,15 @@ export function installInlineChat(doc, stylesheet, loadAssets) {
     frame = win.requestAnimationFrame(refresh);
   });
   observer.observe(doc.body,{subtree:true,childList:true,characterData:true});
+  function restoreFloors() {
+    for (const [host,pre] of replacements) if (host.isConnected) host.replaceWith(pre);
+    replacements.clear();
+  }
+  win.addEventListener('yui-phone-profiles-changed', restoreFloors);
   refresh();
   return () => {
     observer.disconnect(); win.cancelAnimationFrame(frame);
-    for (const [host,pre] of replacements) if (host.isConnected) host.replaceWith(pre);
-    replacements.clear();
+    win.removeEventListener('yui-phone-profiles-changed', restoreFloors);
+    restoreFloors();
   };
 }

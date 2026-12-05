@@ -1,15 +1,22 @@
 import {friendPrompt,scanFriendEvents} from './friends.js';
+import {inlineIdentityPrompt} from './inline-identity.js';
+const IDENTITY_KEY='yui-glass-phone.inline-profiles.v1';
 export const FRIEND_PROMPT_KEY='yui-glass-phone.friend-events.v1';
 export function createFriendBridge(win,profiles,notify=()=>{}){
  let dead=false,epoch=0,controller=new AbortController();const removers=[],ctx=()=>win.SillyTavern?.getContext();
- const clear=()=>{const c=ctx();if(c?.extensionPrompts)delete c.extensionPrompts[FRIEND_PROMPT_KEY];};
+ const clear=()=>{const c=ctx();if(c?.extensionPrompts){delete c.extensionPrompts[FRIEND_PROMPT_KEY];delete c.extensionPrompts[IDENTITY_KEY];}};
  const reset=()=>{epoch++;controller.abort();controller=new AbortController();clear();};
  async function prepare(type,options={},dryRun=false){
-  reset();const ticket=epoch,signal=controller.signal;if(dead||dryRun||![undefined,'normal'].includes(type)||options.automatic_trigger||options.quiet_prompt||options.agentResume||!profiles.valid())return;
-  try{const session=await profiles.load(signal);profiles.assertSession(session,signal);if(dead||ticket!==epoch)return;const prompt=friendPrompt(session.book);if(!prompt)return;
+  reset();const ticket=epoch,signal=controller.signal;
+  const normal = type === undefined || type === 'normal';
+  if(dead||dryRun||(!normal && !['swipe','regenerate','continue'].includes(type))||options.automatic_trigger||options.quiet_prompt||options.agentResume||!profiles.valid())return;
+  try{const session=await profiles.load(signal);profiles.assertSession(session,signal);if(dead||ticket!==epoch)return;const identity=inlineIdentityPrompt(session.book,ctx()?.name1);
+   if(identity)ctx()?.setExtensionPrompt?.(IDENTITY_KEY,identity,1,0,false,0);
+   if(!normal)return;
+   const prompt=friendPrompt(session.book);if(!prompt)return;
    if(session.snapshot.group)throw Error('剧情加好友联动暂只支持酒馆角色聊天');if(!ctx().setExtensionPrompt)throw Error('宿主缺少正文提示词接口');
    ctx().setExtensionPrompt(FRIEND_PROMPT_KEY,prompt,1,0,false,0);
-  }catch(e){if(!dead&&ticket===epoch){notify('好友联动未准备好：'+e.message);ctx()?.stopGeneration?.();}}
+  }catch(e){if(!dead&&ticket===epoch){notify('手机正文联动未准备好：'+e.message);if(normal)ctx()?.stopGeneration?.();}}
  }
  function bind(name,fn){const c=ctx(),event=c?.eventTypes?.[name];if(event&&c.eventSource?.on){c.eventSource.on(event,fn);removers.push(()=>c.eventSource.removeListener(event,fn));}}
  bind('GENERATION_STARTED',reset);bind('GENERATION_AFTER_COMMANDS',prepare);

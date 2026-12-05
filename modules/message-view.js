@@ -1,3 +1,4 @@
+import {displayName} from './contacts.js';
 import {historyRange} from './history-range.js';
 import {phoneSyncStatus} from './sync-events.js';
 import { forPerson, MAX_TEXT, quotedMessage, conversationId } from './messages.js';
@@ -81,11 +82,11 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
     line.append(text); main.append(line);
     if (message.replyTo) {
       const original = quotedMessage(messenger.history(), message);
-      const quote = el('div', 'message-quote', original ? `${original.sender.kind === 'self' ? self.name : person.name}：${summary(original)}` : '原消息已删除');
+      const quote = el('div', 'message-quote', original ? `${displayName(original.sender.kind === 'self' ? self : person)}：${summary(original)}` : '原消息已删除');
       quote.title = quote.textContent; quote.setAttribute('aria-label', `引用：${quote.textContent}`);
       main.append(quote);
     }
-    row.setAttribute('aria-label', outgoing ? `我方消息，${self.name}` : `AI 回复，${person.name}`);
+    row.setAttribute('aria-label', outgoing ? `我方消息，${displayName(self)}` : `AI 回复，${displayName(person)}`);
     const time = el('time', 'message-saved-time', pending ? '尚未确认保存' : message.storyTime?.text || new Date(message.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
     time.title = message.storyTime ? '发送时的剧情时间'+(message.storyTime.status==='carried'?' · 沿用此前时间':'') : '设备记录时间，不代表剧情时间'; if(!message.storyTime)time.dateTime = message.createdAt; main.append(time);
     if (outgoing) row.append(main, avatar(self)); else row.append(avatar(person), main);

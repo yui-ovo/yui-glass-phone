@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {inlineIdentityPrompt, inlineView, resolveParticipant} from '../modules/inline-identity.js';
 import {parseInlineChat} from '../modules/inline-chat.js';
 import {matchInlineSticker} from '../modules/inline-stickers.js';
 
@@ -18,6 +19,31 @@ test('inline stickers respect sender identity, archive bindings, hidden images a
   assert.equal(find('我'),undefined);
   snapshot.assets[1].hidden=true;
   assert.equal(find('我'),asset);
+});
+
+test('viewpoint controls labels, sides and identity even after renaming a profile',()=>{
+  const self={name:'我',account:'mine',nickname:'小雨'};
+  const actor={id:'a',name:'周树生',nickname:'海盐',remark:'我的同桌',account:'salt'};
+  const npc={id:'b',name:'秦远',nickname:'早八',account:'qinyuan'};
+  const book={self,people:[actor,npc]};
+  const view=(right,left)=>inlineView(book,{right,left},'林钰如');
+  assert.equal(inlineIdentityPrompt(book,'林钰如'),'');
+  self.shareInlineProfiles=true;
+  const prompt=inlineIdentityPrompt(book,'林钰如');
+  assert(prompt.includes('周树生') && prompt.includes('@a') && prompt.includes('林钰如'));
+  assert(!prompt.includes('我的同桌'));
+  assert.equal(view('@a','@self').right,'@self');
+  assert.equal(view('林钰如','周树生').label('周树生'),'我的同桌');
+  assert.equal(view('@a','@b').label('@a'),'海盐');
+  assert.equal(view('@a','@b').label('@b'),'早八');
+  actor.nickname='十一';actor.account='new_salt';
+  assert.equal(view('@a','@b').label('@a'),'十一');
+  assert.equal(resolveParticipant(book,'NEW_SALT'),actor);
+  npc.nickname='十一';
+  assert.equal(resolveParticipant(book,'十一'),undefined);
+  actor.deletedAt='yesterday';
+  assert.equal(resolveParticipant(book,'@a'),undefined);
+  assert(!inlineIdentityPrompt(book,'林钰如').includes('周树生'));
 });
 
 test('worldbook produces a parsable thread with both participants explicit',()=>{

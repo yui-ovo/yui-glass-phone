@@ -1,3 +1,4 @@
+import { displayName } from './contacts.js';
 import { planStickerImport, runStickerImport, importCounts, remainingImport } from './sticker-import.js';
 import { readSticker, fetchSticker } from './stickers.js';
 import { FAVORITES } from './sticker-groups.js';
@@ -41,7 +42,7 @@ export function createAttachments({ wrap, person, messenger, el, button }) {
   }
   function transfer() {
     view='transfer'; const {body,status}=frame('转账');
-    const recipient=el('div','transfer-recipient');recipient.append(el('span','transfer-recipient-mark','↗'),el('span','',`转给 ${person.remark || person.name}`));body.append(recipient);
+    const recipient=el('div','transfer-recipient');recipient.append(el('span','transfer-recipient-mark','↗'),el('span','',`转给 ${displayName(person)}`));body.append(recipient);
     const amountBox=el('div','transfer-amount-entry');body.append(amountBox);
     const amount=input(amountBox,'转账金额','amount'); amount.inputMode='decimal'; amount.placeholder='0.00';
     amount.parentElement.firstChild.replaceWith(el('span','transfer-amount-label','转账金额'));
@@ -65,7 +66,7 @@ export function createAttachments({ wrap, person, messenger, el, button }) {
     selectedTransfer=messageId; view='receipt'; const {body,status}=frame('转账详情');
     receiptState=message.transfer.state;const incoming=message.recipient.kind==='self';
     const stateText=receiptState==='pending'?(incoming?'等待你收款':'等待对方收款'):receiptState==='received'?(incoming?'你已收款':'对方已收款'):(incoming?'你已退回':'对方已退回');
-    body.append(el('span','receipt-symbol',receiptState==='pending'?'⇄':receiptState==='received'?'✓':'↩'),el('p','receipt-state',stateText),el('h2','transfer-amount',`¥${money(message.transfer.amountMinor)}`),el('p','receipt-note',message.transfer.note||'转账'),el('p','profile-help',incoming?`来自 ${person.remark||person.name}`:`转给 ${person.remark||person.name}`));
+    body.append(el('span','receipt-symbol',receiptState==='pending'?'⇄':receiptState==='received'?'✓':'↩'),el('p','receipt-state',stateText),el('h2','transfer-amount',`¥${money(message.transfer.amountMinor)}`),el('p','receipt-note',message.transfer.note||'转账'),el('p','profile-help',incoming?`来自 ${displayName(person)}`:`转给 ${displayName(person)}`));
     if(message.transfer.state==='pending'&&message.recipient.kind==='self') {
       for(const [label,action] of [['确认收款','receive'],['确认退回','refund']])body.append(button(label,()=>{try{messenger.settleTransfer(person.id,messageId,action);close();}catch(e){status.textContent=e.message;}},action==='receive'?'profile-action primary':'profile-action'));
     }

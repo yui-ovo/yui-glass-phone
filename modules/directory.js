@@ -2,6 +2,7 @@ import { presetSettings } from './preset-editor.js';
 import { clone, displayName, newPerson, newAccount, sameJson } from './contacts.js';
 import { createFriendBridge } from './friend-bridge.js';
 import { createStickerLibrary } from './stickers.js';
+import { inlineView, resolveParticipant } from './inline-identity.js';
 import { matchInlineSticker } from './inline-stickers.js';
 import { friendPage } from './friend-view.js';
 import { readAvatar, loadAvatarUrl } from './avatar.js';
@@ -48,8 +49,8 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     actions.addEventListener('keydown', event => { if (event.key === 'Escape' && more.open) { event.preventDefault(); event.stopPropagation(); more.open = false; toggle.focus(); } });
     return actions;
   }
-  function avatar(person) {
-    const span = el('span', 'avatar sage', (person.name || '我').slice(0, 1)); span.setAttribute('aria-hidden', 'true');
+  function avatar(person, label = displayName(person)) {
+    const span = el('span', 'avatar sage', (label || '我').slice(0, 1)); span.setAttribute('aria-hidden', 'true');
     const source = host.avatar(person);
     if (source) { const image = el('img'); image.alt = ''; image.referrerPolicy = 'no-referrer'; image.src = source; image.onerror = () => image.remove(); span.append(image); }
     return span;
@@ -58,20 +59,20 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     const signal = controller.signal;
     const source = session || (host.valid() && await host.load(signal));
     if (!source || signal.aborted) return;
-    const people = [source.book.self, ...source.book.people.filter(p => !p.deletedAt)];
-    function findAvatar(name) {
+    const personaName = win.SillyTavern?.getContext()?.name1;
+    function findAvatar(key, label) {
       if (signal.aborted) return;
-      const matches = people.filter(p => p.name === name || p.account === name);
-      if (matches.length === 1) return avatar(matches[0]);
+      const person = resolveParticipant(source.book, key, personaName);
+      if (person) return avatar(person, label);
     }
     let snapshot;
     async function sticker(sender, description) {
       if (signal.aborted) return;
       snapshot ||= createStickerLibrary(win, source.account).snapshot();
       const library = await snapshot;
-      if (!signal.aborted) return matchInlineSticker(source.book, library, sender, description);
+      if (!signal.aborted) return matchInlineSticker(source.book, library, sender, description, personaName);
     }
-    return {avatar: findAvatar, sticker};
+    return {avatar: findAvatar, sticker, view: thread => inlineView(source.book, thread, personaName)};
   }
   const relationship = p => p.relation.friend ? '已是好友' : p.relation.known ? '认识但未加好友' : '尚不认识';
   function empty(scroll, text) { scroll.append(el('p', 'directory-empty', text)); }
@@ -80,7 +81,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     const row = button('', () => { selected = person.id; lastFormRoute = manage ? 'people' : contact ? 'contact-card' : 'chat'; chatBack = 'messages'; go(manage ? 'details' : contact ? 'contact-card' : 'chat'); }, 'contact-row');
     row.setAttribute('aria-label', `${manage ? '编辑' : contact ? '查看联系人：' : '打开聊天：'}${displayName(person)}`);
     const history = messenger.history(), latest = history && latestMessage(history, person.id);
-    row.dataset.search = `${person.name} ${person.remark} ${!manage && history ? forPerson(history, person.id).map(m => m.text).join(' ') : ''}`.toLowerCase();
+    row.dataset.search = `${person.name} ${person.nickname || ''} ${person.remark} ${!manage && history ? forPerson(history, person.id).map(m => m.text).join(' ') : ''}`.toLowerCase();
     const copy = el('span', 'directory-person'); copy.append(el('strong', '', displayName(person)), el('small', 'message-summary', manage ? relationship(person) : contact ? (person.remark ? `名字：${person.name}` : `账号：${person.account}`) : latest ? latest.text.replace(/\s+/g, ' ').slice(0, 80) : history ? '暂无消息' : '消息暂不可读取'));
     row.append(avatar(person), copy, symbol('arrow')); return row;
   }
@@ -116,6 +117,16 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     const preview = button('', () => upload.click(), 'profile-avatar-button'); preview.setAttribute('aria-label', '更换头像'); scroll.append(preview);
     function renderAvatar() { preview.replaceChildren(avatar({ ...draft, name: draft.name || '我' })); }
     const nameField = field(self ? '我的名字' : '人物名字', draft.name, 'name');
+    field('微信昵称', draft.nickname || '', 'nickname', 60).placeholder = '聊天时对外显示的名字';
+    if (self) {
+      const label = el('label', 'profile-check', '正文中插读取手机名片');
+      const toggle = el('input');
+      toggle.type = 'checkbox';
+      toggle.checked = !!draft.shareInlineProfiles;
+      toggle.onchange = () => { draft.shareInlineProfiles = toggle.checked; status.textContent = '资料已修改，尚未保存'; };
+      label.prepend(toggle);
+      scroll.append(label, el('p', 'profile-help', '生成正文时提供本存档人物的剧情名、微信昵称和微信号。你的手机备注仅用于本机显示。'));
+    }
     if (!self) {
       field('手机备注', draft.remark, 'remark');
       const persona = field('线上人设（如有）', draft.description, 'description', 1000, true);
@@ -172,7 +183,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     const save = button(self ? '保存我的名片' : '保存人物', async () => {
       if (busy || saving || !current()) return;
       if (materials?.busy()) { status.textContent = '请等待世界书资料读取完成'; return; }
-      const book = clone(captured.book), value = clone(draft); value.name = value.name.trim();
+      const book = clone(captured.book), value = clone(draft); value.name = value.name.trim(); value.nickname = value.nickname?.trim() || '';
       value.account=value.account.trim()||newAccount();if(!self&&value.relation.friend)delete value.friendRequest;
       if (!self) {
         value.remark = value.remark.trim(); value.description = value.description.trim();
@@ -182,7 +193,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       }
       else book.self = value;
       saving = true; status.textContent = '正在保存…'; const controls = [...scroll.querySelectorAll('input, textarea, select, button'), save, cancel]; const disabledBefore = controls.map(n=>n.disabled); controls.forEach(n => n.disabled = true);
-      try { await host.save(captured, book, signal); storyBridge.invalidate();friendBridge.clear(); if (current()) { Object.assign(draft, value);accountField.value=value.account; persisted = true; baseline = clone(draft); baselineUrl = url.value; selected = self ? selected : value.id; status.textContent = '已保存到当前存档'; } }
+      try { await host.save(captured, book, signal); storyBridge.invalidate();friendBridge.clear(); win.dispatchEvent(new win.Event('yui-phone-profiles-changed')); if (current()) { Object.assign(draft, value);accountField.value=value.account; persisted = true; baseline = clone(draft); baselineUrl = url.value; selected = self ? selected : value.id; status.textContent = '已保存到当前存档'; } }
       catch (error) { if (current()) status.textContent = `${error.message || '保存失败'}；草稿仍在此页`; }
       finally { if (current()) { saving = false; controls.forEach((n,i) => n.disabled = disabledBefore[i]); } }
     }, 'profile-action primary');
@@ -215,6 +226,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       busy = true; commit.disabled = true; cancel.disabled = true; status.textContent = '正在保存…';
       try {
         await host.save(captured, book, signal);
+        win.dispatchEvent(new win.Event('yui-phone-profiles-changed'));
         if (current()) { busy = false; go(back); notify(restore ? '人物已恢复' : '人物已移到已删除人物'); }
       } catch (error) { if (current()) status.textContent = `${error.message || '保存未确认'}；如状态不明，请刷新后核对`; }
       finally { if (current()) { busy = false; commit.disabled = false; cancel.disabled = false; } }
@@ -298,7 +310,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     if (target === 'me') {
       const { wrap, scroll } = base('我'); const self = session.book.self;
       const card = button('', () => go('self'), 'profile-card'); card.setAttribute('aria-label', '我的名片');
-      const copy = el('span', 'profile-text'); copy.append(el('strong', '', self.name), el('small', '', `账号 · ${self.account}`)); card.append(avatar(self), copy, symbol('arrow')); scroll.append(card);
+      const copy = el('span', 'profile-text'); copy.append(el('strong', '', displayName(self)), el('small', '', `账号 · ${self.account}`)); card.append(avatar(self), copy, symbol('arrow')); scroll.append(card);
       scroll.classList.add('me-page');
       const groups = [
         [['钱包', null, 'wallet']],
@@ -343,6 +355,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
   const unsubscribe = host.subscribe(() => {
     const hadDraft = editor?.dirty() || messenger.dirty(); clearEditor(); clearMessageView?.(); clearMessageView = undefined; messenger.reset(); controller.abort(); controller = new AbortController(); generation++; session = undefined; selected = undefined; loading = false; loadError = '';
     if (['chat', 'contact-card', 'delete-person', 'restore-person', 'details', 'new-card', 'new-card-extra', 'new-manual', 'self'].includes(route)) route = 'people';
+    win.dispatchEvent(new win.Event('yui-phone-profiles-changed'));
     navigate(route, false, true);
     notify(hadDraft ? '聊天已切换，未保存修改已取消' : '已切换到当前存档');
   });
