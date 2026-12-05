@@ -117,6 +117,11 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     }
     const preview = button('', () => upload.click(), 'profile-avatar-button'); preview.setAttribute('aria-label', '更换头像'); scroll.append(preview);
     function renderAvatar() { preview.replaceChildren(avatar({ ...draft, name: draft.name || '我' })); }
+    const uploadLabel = el('label', 'profile-label', '上传头像'), upload = el('input');
+    upload.type = 'file'; upload.accept = 'image/*'; upload.setAttribute('aria-label', '上传头像'); uploadLabel.append(upload);
+    const avatarStatus = el('p', 'profile-help'); avatarStatus.setAttribute('role', 'status'); avatarStatus.hidden = true;
+    scroll.append(uploadLabel, avatarStatus);
+    function avatarFeedback(text) { avatarStatus.hidden = false; avatarStatus.textContent = text; status.textContent = text; }
     const nameField = field(self ? '我的名字' : '人物名字', draft.name, 'name');
     field('微信昵称', draft.nickname || '', 'nickname', 60).placeholder = '聊天时对外显示的名字';
     if (self) {
@@ -152,18 +157,21 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     const materials = !self ? materialEditor({ win, scroll, draft, el, button, current, status }) : undefined;
     if (!self) storyEditor({win,scroll,draft,book:captured.book,messenger,el,button,current,status});
     if (!self) memoryEditor({win,scroll,draft,el,button,current,status});
-    const uploadLabel = el('label', 'profile-label', '上传头像'), upload = el('input'); upload.type = 'file'; upload.accept = 'image/png,image/jpeg,image/webp'; upload.setAttribute('aria-label', '上传头像'); uploadLabel.append(upload); scroll.append(uploadLabel);
     const urlLabel = el('label', 'profile-label', '头像图片 URL'), url = el('input'); url.type = 'url'; url.maxLength = 2048; url.setAttribute('aria-label', '头像图片 URL'); urlLabel.append(url); scroll.append(urlLabel);
     let baselineUrl = '';
     function setBusy(value) { busy = value; save.disabled = value || saving; }
     async function imageWork(work) {
       const ticket = ++imageTicket; pendingImage?.abort(); pendingImage = new AbortController(); const imageSignal = pendingImage.signal;
-      setBusy(true); status.textContent = '正在处理头像…';
-      try { const result = await work(imageSignal); if (current() && ticket === imageTicket) { draft.avatar = result; renderAvatar(); status.textContent = '头像已预览，保存后保留'; } }
-      catch (error) { if (current() && ticket === imageTicket) status.textContent = error.message; }
+      setBusy(true); avatarFeedback('正在处理头像…');
+      try { const result = await work(imageSignal); if (current() && ticket === imageTicket) { draft.avatar = result; renderAvatar(); avatarFeedback('头像已预览，点「' + (self ? '保存我的名片' : '保存人物') + '」生效'); } }
+      catch (error) { if (current() && ticket === imageTicket) avatarFeedback(error.name === 'NotReadableError' ? '未能读取所选照片，请确认照片已下载到设备后重新选择' : error.message || '照片读取失败，请重新选择'); }
       finally { if (current() && ticket === imageTicket) setBusy(false); }
     }
-    upload.onchange = () => { const file = upload.files?.[0]; upload.value = ''; if (file) void imageWork(async () => ({ kind: 'upload', value: await readAvatar(file, doc) })); };
+    upload.onchange = async () => {
+      const file = upload.files?.[0]; if (!file) return;
+      await imageWork(async () => ({ kind: 'upload', value: await readAvatar(file, doc) }));
+      if (upload.files?.[0] === file) upload.value = '';
+    };
     if (self) scroll.append(button('带入当前酒馆人设的名字和头像', () => {
       let persona; try { persona = currentPersona(win); } catch (e) { status.textContent = e.message; return; }
       draft.name = persona.name; nameField.value = draft.name;
@@ -179,7 +187,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       });
     }));
     scroll.append(button('加载此头像 URL', () => { void imageWork(async s => ({ kind: 'url', value: await loadAvatarUrl(url.value, doc, s) })); }),
-      button('恢复默认头像', () => { imageTicket++; pendingImage?.abort(); setBusy(false); draft.avatar = { kind: 'default', value: '' }; renderAvatar(); status.textContent = '默认头像已预览，保存后保留'; }),
+      button('恢复默认头像', () => { imageTicket++; pendingImage?.abort(); setBusy(false); draft.avatar = { kind: 'default', value: '' }; renderAvatar(); avatarFeedback('默认头像已预览，保存后保留'); }),
       el('p', 'profile-help', '上传图片在本机处理。外链仅在你点击加载后访问。'));
     const save = button(self ? '保存我的名片' : '保存人物', async () => {
       if (busy || saving || !current()) return;
@@ -194,7 +202,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       }
       else book.self = value;
       saving = true; status.textContent = '正在保存…'; const controls = [...scroll.querySelectorAll('input, textarea, select, button'), save, cancel]; const disabledBefore = controls.map(n=>n.disabled); controls.forEach(n => n.disabled = true);
-      try { await host.save(captured, book, signal); storyBridge.invalidate();friendBridge.clear(); win.dispatchEvent(new win.Event('yui-phone-profiles-changed')); if (current()) { Object.assign(draft, value);accountField.value=value.account; persisted = true; baseline = clone(draft); baselineUrl = url.value; selected = self ? selected : value.id; status.textContent = '已保存到当前存档'; } }
+      try { await host.save(captured, book, signal); storyBridge.invalidate();friendBridge.clear(); win.dispatchEvent(new win.Event('yui-phone-profiles-changed')); if (current()) { Object.assign(draft, value);accountField.value=value.account; persisted = true; baseline = clone(draft); baselineUrl = url.value; selected = self ? selected : value.id; avatarStatus.hidden = true; status.textContent = '已保存到当前存档'; } }
       catch (error) { if (current()) status.textContent = `${error.message || '保存失败'}；草稿仍在此页`; }
       finally { if (current()) { saving = false; controls.forEach((n,i) => n.disabled = disabledBefore[i]); } }
     }, 'profile-action primary');

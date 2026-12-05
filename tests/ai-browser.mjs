@@ -59,7 +59,24 @@ try {
     if(!tt)await page.screenshot({path:path.join(root,'test-results/ai-materials.png')});
     await b(page,'取消').click();await home(page);await b(page,'打开消息').click();await b(page,'我').click();await b(page,'我的名片').click();
     await b(page,'带入当前酒馆人设的名字和头像').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('头像已预览'),'persona avatar');assert.equal(await page.getByLabel('我的名字',{exact:true}).inputValue(),'测试用户人设');
-    await b(page,'保存我的名片').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'self');await b(page,'取消').click();await openChat(page);
+    // Use the avatar shortcut and a real photo-sized PNG above both old limits.
+    const photo = await page.evaluate(async()=>{
+      const canvas=document.createElement('canvas');canvas.width=4608;canvas.height=256;
+      const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(canvas.width,canvas.height);
+      const bytes=new Uint8Array(pixels.data.buffer);
+      for(let i=0;i<bytes.length;i+=65536)crypto.getRandomValues(bytes.subarray(i,i+65536));
+      ctx.putImageData(pixels,0,0);return canvas.toDataURL('image/png').split(',')[1];
+    });
+    const file=Buffer.from(photo,'base64');assert(file.length>2*1024*1024);
+    const picker=page.waitForEvent('filechooser');await b(page,'更换头像').click();
+    await (await picker).setFiles({name:'相册.png',mimeType:'image/png',buffer:file});
+    const preview=b(page,'更换头像').locator('img');
+    await wait(async()=>await preview.evaluate(img=>img.naturalWidth===512),'resized self portrait');
+    const selfPortrait=await preview.getAttribute('src');
+    await page.getByLabel('上传头像',{exact:true}).setInputFiles({name:'错误图片.jpg',mimeType:'image/jpeg',buffer:Buffer.from('broken')});
+    await wait(()=>page.getByText(/无法识别这张图片/).first().isVisible(),'inline upload error');
+    assert.equal(await preview.getAttribute('src'),selfPortrait);
+    await b(page,'保存我的名片').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'self');await b(page,'取消').click();await b(page,'我的名片').click();assert.equal(await preview.getAttribute('src'),selfPortrait);await b(page,'取消').click();await openChat(page);
     await input(page).fill('手机测试🙂\n第二行');await b(page,'发送').click();await wait(async()=>await input(page).inputValue()==='','manual');await b(page,'让对方回复').click();assert.equal(requests.length,1);
     await page.waitForTimeout(850);await b(page,'让对方回复').click();await wait(async()=>await bubbles(page).count()===5,'reply');
     assert(!('max_tokens' in requests.at(-1)));const sent=JSON.stringify(requests.at(-1).messages);assert(sent.includes('这是来源卡资料'));assert(sent.includes('只读取当前选中的人设'));assert(sent.includes('爱用表情'));assert(sent.includes('喜欢简短文字'));assert(!sent.includes('不得发出这段资料'));assert(sent.includes('手机测试'));
