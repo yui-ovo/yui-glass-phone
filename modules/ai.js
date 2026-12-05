@@ -4,7 +4,7 @@ import { readMemoryReference } from './memory-bridge.js';
 import { storyTime } from './phone-clock.js';
 import { clone, record, validateMaterials } from './contacts.js';
 import { forPerson, validateText, quotedMessage } from './messages.js';
-import { stripReasoning } from './reasoning.js';
+import { stripReasoning, reasoningReport } from './reasoning.js';
 import { kindOf, summary, referenceMessage } from './rich-messages.js';
 
 export const AI_KEY = 'yui-glass-phone.ai.v1';
@@ -83,17 +83,19 @@ export async function apiRequest(win, value, kind, messages, signal, observe) {
       return [...new Set(data.data.map(item => item?.id).filter(id => typeof id === 'string' && id.length && id.length <= 200))].sort();
     }
     const choice = data?.choices?.[0];
+    const message = choice?.message;
+    const content = typeof message?.content === 'string' ? message.content : '';
+    const sections = observe ? [] : undefined;
+    const reply = stripReasoning(content, sections);
     if (observe) {
-      const message = choice?.message;
       observe({
-        content: typeof message?.content === 'string' ? message.content : '',
-        reasoning: [message?.reasoning_content, message?.reasoning].find(value => typeof value === 'string' && value.trim()) || '',
+        content,
+        ...reasoningReport(message, sections, data?.usage),
         finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : '',
       });
     }
     if (choice?.finish_reason === 'length') throw Error('回复达到输出上限，未保存残缺内容；可调高输出长度后重新请求');
     if (!choice?.message || choice.message.tool_calls?.length || choice.message.function_call) throw Error('接口没有返回普通文字回复');
-    const reply = typeof choice.message.content === 'string' && stripReasoning(choice.message.content);
     if (!reply || !reply.trim()) throw Error('模型没有返回可显示的聊天正文，请重新请求回复');
     validateText(reply); return reply;
   } catch (error) {

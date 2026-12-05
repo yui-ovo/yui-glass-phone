@@ -26,6 +26,23 @@ test('only visible reply content reaches phone messages and actions', async () =
   for (const content of [null,'','<think>unfinished','<think>x</think>','<think>x</reasoning>'])
     await assert.rejects(reply(content),/没有返回可显示/);
 });
+test('request log recognizes readable reasoning and distinguishes usage from text',async()=>{
+  async function run(message,count){
+    const log={};
+    const response={choices:[{message}],usage:{completion_tokens_details:{reasoning_tokens:count}}};
+    const reply=await apiRequest({fetch:async()=>Response.json(response)},config(),'reply',[],undefined,update=>Object.assign(log,update));
+    return {log,reply};
+  }
+  const {log,reply}=await run({content:'<THINK>标签</THINK>到了',reasoning:'独立',reasoning_details:[
+    {type:'reasoning.text',text:'独立',signature:'opaque'},{type:'reasoning.summary',summary:'摘要'},
+    {type:'reasoning.encrypted',data:'sealed'}]},23);
+  assert.equal(reply,'到了');assert.equal(log.reasoning,'独立\n\n思考摘要\n摘要\n\n标签');
+  assert.equal(log.reasoningTokens,23);assert.equal(log.encryptedReasoning,true);assert.doesNotMatch(JSON.stringify(log),/opaque|sealed/);
+  for(const count of [0,15,undefined]){
+    const {log}=await run({content:'只有正文'},count);
+    assert.equal(log.reasoning,'');assert.equal(log.reasoningTokens,count);
+  }
+});
 test('historical reasoning is excluded from model replies, quotes and story while user and preset text survive',()=>{
   const history=newHistory('a');
   const reply=createReply('a','p','<thinking>旧思考</thinking>我到楼下了',1);

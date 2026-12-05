@@ -17,7 +17,7 @@ export function requestLogPage({ base, el, button, messenger }) {
   const request = section('实际发送的请求体');
   const reasoning = section('接口返回的思考内容');
   const answer = section('接口返回的消息原文');
-  scroll.append(clear, el('p', 'profile-help', '仅保留当前存档最近一次手机聊天请求。刷新或切换存档后清空。部分接口会在消息原文的 <think> 标签里返回思考文字。'));
+  scroll.append(clear, el('p', 'profile-help', '仅保留当前存档最近一次手机聊天请求。刷新或切换存档后清空。'));
   let previousBody, formatted;
   function render() {
     const log = messenger.lastRequest();
@@ -30,7 +30,14 @@ export function requestLogPage({ base, el, button, messenger }) {
       : '还没有记录。让角色回复一次，就能在这里查看。';
     clear.hidden = !log;
     request(formatted);
-    reasoning(log?.reasoning || (log && 'content' in log ? '接口未单独返回思考文字。' : ''));
+    let thought = '';
+    if (log && 'content' in log) {
+      thought = log.reasoning || (log.encryptedReasoning
+        ? '接口返回了加密思考数据，此处没有可显示的文字。'
+        : '这次响应中未识别到可显示的思考文字。');
+      if (log.reasoningTokens !== undefined) thought += '\n\n接口报告的推理用量：' + log.reasoningTokens + ' token';
+    }
+    reasoning(thought);
     answer(log?.content || (log && 'content' in log ? '接口返回的消息正文为空。' : ''));
   }
   render();

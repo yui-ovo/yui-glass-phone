@@ -38,7 +38,7 @@ try {
       if(req.url().endsWith('/models')){await route.fulfill({json:{data:[{id:'fixture-chat'}]}});return;}
       requests.push(req.postDataJSON());
       if(mode==='delay')await new Promise(r=>release=r);
-      await route.fulfill({json:{choices:[{message:{reasoning_content:'接口单独返回的说明',content:'<think>标签里的说明</think>你好🙂\n<img src=x onerror="alert(1)">'},finish_reason:'stop'}]}}).catch(()=>{});
+      await route.fulfill({json:{choices:[{message:{reasoning_details:[{type:'reasoning.summary',summary:'接口单独返回的说明'}],content:'<think>标签里的说明</think>你好🙂\n<img src=x onerror="alert(1)">'},finish_reason:'stop'}]}}).catch(()=>{});
     });
     await page.goto(base+'/preview.html');
     await page.evaluate(()=>{profileMock.cards['0'].data={name:'卡标题',description:'这是来源卡资料'};profileMock.worlds={'设定书':{entries:{1:{uid:1,comment:'线上习惯',content:'喜欢简短文字'},2:{uid:2,comment:'无关支线',content:'不得发出这段资料'}}}};});
@@ -69,7 +69,7 @@ try {
     const panel=name=>page.locator('details').filter({has:page.getByText(name,{exact:true})});
     await page.getByText('实际发送的请求体',{exact:true}).click();
     assert.deepEqual(JSON.parse(await panel('实际发送的请求体').locator('pre').innerText()),requests.at(-1));
-    assert.equal(await panel('接口返回的思考内容').locator('pre').textContent(),'接口单独返回的说明');
+    assert.equal(await panel('接口返回的思考内容').locator('pre').textContent(),'思考摘要\n接口单独返回的说明\n\n标签里的说明');
     assert((await panel('接口返回的消息原文').locator('pre').textContent()).includes('<think>标签里的说明</think>'));
     assert(!(await page.locator('.directory-scroll').textContent()).includes('fixture-only-key'));
     await b(page,'返回').click();await b(page,'独立 API 设置').click();
