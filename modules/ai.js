@@ -35,6 +35,27 @@ export function saveConfig(win, value) {
   catch { throw Error('API 设置保存失败，表单仍保留'); } return config;
 }
 
+function visibleReply(message) {
+  const content = message.content;
+  const missing = '模型没有返回可显示的聊天正文，请重新请求回复';
+  if (typeof content !== 'string' || !content.trim()) throw Error(missing);
+  const tags = /<(\/?)(think|thinking|reasoning)\s*>/gi;
+  const stack = [];
+  let cursor = 0, visible = '';
+  for (const match of content.matchAll(tags)) {
+    if (!stack.length) visible += content.slice(cursor, match.index);
+    const tag = match[2].toLowerCase();
+    if (!match[1]) stack.push(tag);
+    else if (!stack.length) visible = ''; // Some providers omit the opening tag.
+    else if (stack.pop() !== tag) throw Error(missing);
+    cursor = match.index + match[0].length;
+  }
+  if (!cursor) return content;
+  if (!stack.length) visible += content.slice(cursor);
+  if (!visible.trim()) throw Error(missing);
+  return visible.trim();
+}
+
 // Direct OpenAI-compatible HTTP only. No host presets, secrets or generation pipeline.
 export async function apiRequest(win, value, kind, messages, signal) {
   const config = validateConfig(value, kind !== 'models'), controller = new AbortController();
@@ -69,7 +90,8 @@ export async function apiRequest(win, value, kind, messages, signal) {
     const choice = data?.choices?.[0];
     if (choice?.finish_reason === 'length') throw Error('回复达到输出上限，未保存残缺内容；可调高输出长度后重新请求');
     if (!choice?.message || choice.message.tool_calls?.length || choice.message.function_call) throw Error('接口没有返回普通文字回复');
-    validateText(choice.message.content); return choice.message.content;
+    const reply = visibleReply(choice.message);
+    validateText(reply); return reply;
   } catch (error) {
     if (controller.signal.aborted) throw Error(timedOut ? `请求超过 ${config.timeoutSeconds} 秒，已停止等待` : '已停止回复');
     throw error;

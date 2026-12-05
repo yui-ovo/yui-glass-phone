@@ -15,6 +15,17 @@ test('independent config rejects malformed input and storage failures; secret ne
   assert(reply.includes('<img')); assert.equal(request.options.credentials, 'omit'); assert.equal(request.options.redirect, 'error'); assert.equal(request.options.headers.Authorization, 'Bearer fixture-secret'); assert(!request.url.includes('secret'));
   assert.equal(JSON.parse(request.options.body).stream, false);
 });
+test('only visible reply content reaches phone messages and actions', async () => {
+  const reply = content => apiRequest({fetch:async()=>Response.json({choices:[{message:{content,reasoning_content:'internal'}}]})},config(),'reply',[]);
+  const action = '{"phoneReply":1,"messages":[{"type":"text","text":"到了"}],"settlements":[]}';
+  assert.equal(await reply('<THINK>'+ 'x'.repeat(12000) +'</THINK>\n'+action),action);
+  assert.equal(await reply('早呀<thinking>internal<reasoning>nested</reasoning></thinking>！'),'早呀！');
+  assert.equal(await reply('internal</think>到了'),'到了');
+  assert.equal(await reply('晚安<think>unfinished'),'晚安');
+  assert.equal(await reply('我想了想，还是去吧。'),'我想了想，还是去吧。');
+  for (const content of [null,'','<think>unfinished','<think>x</think>','<think>x</reasoning>'])
+    await assert.rejects(reply(content),/没有返回可显示/);
+});
 test('API models, HTTP failure, bad JSON, truncated and tool responses are explicit errors', async () => {
   const win = body => ({ fetch: async () => Response.json(body) });
   assert.deepEqual(await apiRequest(win({data:[{id:'b'},{id:'a'},{id:'a'}]}), {...config(),model:''}, 'models'), ['a','b']);
