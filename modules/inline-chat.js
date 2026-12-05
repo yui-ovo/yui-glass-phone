@@ -1,0 +1,114 @@
+// Fenced text survives Markdown rendering and remains readable in saved floors.
+// First line identifies the format even when the host strips the language class.
+export function parseInlineChat(raw) {
+  if (raw.length > 24000) return null;
+  const [heading, ...lines] = raw.trim().split(/\r?\n/);
+  const [format, right, left, ...rest] = heading.split('|').map(part => part.trim());
+  if (format !== 'Yui私聊' || !right || !left || right === left || rest.length ||
+      right.length > 80 || left.length > 80 || !lines.length || lines.length > 60) return null;
+  const messages = [];
+  for (const line of lines) {
+    const [time, sender, type, ...values] = line.split('|').map(part => part.trim());
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || !values.length || values.some(v => !v)) return null;
+    if (sender === '系统' && type === '提示' && values.length === 1) {
+      messages.push({ time, sender, type, values });
+      continue;
+    }
+    if (sender !== right && sender !== left) return null;
+    const counts = new Map([['文字',1],['引用',2],['图片',1],['表情',1],['语音',2],['红包',2],['转账',2],['定位',2]]);
+    if (counts.get(type) !== values.length) return null;
+    if (['转账','红包'].includes(type) && (!/^\d+(?:\.\d{1,2})?$/.test(values[0]) || Number(values[0]) <= 0)) return null;
+    if (type === '红包' && Number(values[0]) > 200 || type === '语音' && !/^[1-9]\d*$/.test(values[0])) return null;
+    messages.push({ time, sender, type, values });
+  }
+  return { right, left, messages };
+}
+
+function renderThread(doc, thread, stylesheet, avatarFor) {
+  const node = (tag, cls, text) => {
+    const element = doc.createElement(tag);
+    element.className = cls;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+  const host = node('div','yui-inline-thread');
+  const shadow = host.attachShadow({mode:'open'});
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = stylesheet;
+  const layout = doc.createElement('style');
+  layout.textContent = ':host { all:initial; display:block; position:static; pointer-events:auto; color-scheme:dark; font:12px/1.5 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif; color:#eeeaf3; margin:10px 0; } .thread { box-sizing:border-box; width:min(100%,390px); margin:0 auto; padding:12px; border:1px solid #ffffff18; border-radius:16px; background:linear-gradient(135deg,#383840,#27272f); } .thread header { margin:0 0 10px; font-size:11px; color:#bbb5c4; text-align:center; overflow-wrap:anywhere; } .thread .sp-message-cv2 { margin:8px 0; } .thread .avatar img { object-fit:cover; width:100%; height:100%; } .thread .transfer-bubble { cursor:default; min-width:0; } .thread .sp-message-bubble-cv2 { overflow-wrap:anywhere; user-select:text; }';
+  const section = node('section','thread page-chat real-messages');
+  section.append(node('header','',thread.right+' · '+thread.left));
+  for (const {time,sender,type,values:[first,second]} of thread.messages) {
+    if (type === '提示') {
+      const line = node('div','sp-system-row-cv2');
+      line.append(node('span','sp-system-pill-cv2',time+' · '+first));
+      section.append(line);
+      continue;
+    }
+    const outgoing = sender === thread.right, side = outgoing ? ' self' : '';
+    const row = node('div','sp-message-cv2'+side);
+    const main = node('div','sp-message-main-cv2'+side);
+    const bubble = node('div','sp-message-bubble-cv2'+side);
+    const avatar = avatarFor?.(sender) || node('span','avatar sage',sender.slice(0,1));
+    avatar.title = sender;
+    if (type === '转账' || type === '红包') {
+      bubble.classList.add('transfer-bubble');
+      bubble.append(node('span','transfer-caption',type),node('strong','transfer-amount','¥'+first),node('span','transfer-note',second));
+    } else if (type === '语音') {
+      bubble.append(node('span','sp-voice-duration-cv2',first+'″'),node('div','sp-voice-text-cv2',second));
+    } else if (type === '定位') {
+      bubble.append(node('strong','','定位 · '+first),node('div','',second));
+    } else bubble.textContent = type === '图片' || type === '表情' ? '［'+type+'］'+first : first;
+    main.append(bubble);
+    if (type === '引用') main.append(node('div','message-quote',second));
+    main.append(node('time','message-saved-time',time));
+    if (outgoing) row.append(main,avatar); else row.append(avatar,main);
+    section.append(row);
+  }
+  shadow.append(link,layout,section);
+  return host;
+}
+
+export function installInlineChat(doc, stylesheet, loadAvatars) {
+  const replacements = new Map();
+  const win = doc.defaultView;
+  let frame;
+  function refresh() {
+    frame = undefined;
+    let avatars;
+    for (const host of replacements.keys()) if (!host.isConnected) replacements.delete(host);
+    for (const pre of doc.querySelectorAll('#chat .mes_text pre')) {
+      const code = pre.querySelector('code');
+      if (!code) continue;
+      const thread = parseInlineChat(code.textContent);
+      if (!thread) continue;
+      const host = renderThread(doc,thread,stylesheet);
+      pre.replaceWith(host);
+      replacements.set(host,pre);
+      if (loadAvatars) {
+        avatars ||= loadAvatars();
+        avatars.then(find => {
+          if (!find || !host.isConnected) return;
+          for (const original of host.shadowRoot.querySelectorAll('.avatar')) {
+            const avatar = find(original.title);
+            if (avatar) { avatar.title = original.title; original.replaceWith(avatar); }
+          }
+        }).catch(() => {}); // A closed or switched archive keeps the initials.
+      }
+    }
+  }
+  const observer = new win.MutationObserver(records => {
+    if (frame !== undefined || !records.some(r => r.target.parentElement?.closest('#chat') ||
+        r.target.id === 'chat' || [...r.addedNodes].some(n => n.nodeType === 1 && (n.id === 'chat' || n.querySelector('#chat'))))) return;
+    frame = win.requestAnimationFrame(refresh);
+  });
+  observer.observe(doc.body,{subtree:true,childList:true,characterData:true});
+  refresh();
+  return () => {
+    observer.disconnect(); win.cancelAnimationFrame(frame);
+    for (const [host,pre] of replacements) if (host.isConnected) host.replaceWith(pre);
+    replacements.clear();
+  };
+}
