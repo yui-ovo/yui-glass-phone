@@ -28,6 +28,34 @@ for(const tt of [false,true]){
   pencil(f,s=>s.slice(0,s.indexOf('<yui_phone>')).trim());f.state.disk=clone(f.ctx.chat);assert.equal(await b.reconcile(),false);assert.equal((await f.store.read()).messages.length,1);await b.detachMissing();assert.equal((await pendingSupplement(f.win,f.book,await f.store.read(),f.ctx.chat)).length,0);
   f.ctx.chat=[];f.state.disk=[];await f.emit('MESSAGE_DELETED',0);assert.equal((await pendingSupplement(f.win,f.book,await f.store.read(),f.ctx.chat)).length,0);b.dispose();
  });
+ test(`${tt?'TT':'ST'} detach a saved deletion despite unrelated disk edits, survive restart and allow new messages`,async()=>{
+  const f=supplementFixture(tt),old=await send(f,'已删除的测试消息'),bridge=await begin(f);
+  pencil(f,s=>s.slice(0,s.indexOf('<yui_phone>')).trim());
+  await change(f,old.messageId,null);
+  const writes=f.state.writes;
+  await assert.rejects(bridge.detachMissing(),/存档尚未确认/);
+  assert.equal((await f.store.read()).detachedSupplementIds,undefined);
+  f.state.disk=clone(f.ctx.chat);
+  f.state.disk[0].extra.savedByOtherPlugin=true;
+  const disk=clone(f.state.disk);
+  assert(await bridge.detachMissing());
+  assert.deepEqual(f.state.disk,disk);
+  assert.equal(f.state.writes,writes);
+  assert.equal((await f.store.read()).messages.length,0);
+  bridge.dispose();
+  const reopened=createStoryBridge(f.win,f.profiles);
+  assert(await reopened.reconcile());
+  let aborted=false;
+  await f.win.yuiPhoneSupplementInterceptorV1(f.ctx.chat,0,()=>{aborted=true;},'normal');
+  assert.equal(aborted,false);
+  const fresh=await send(f,'新消息');
+  assert.deepEqual((await pendingSupplement(f.win,f.book,await f.store.read(),f.ctx.chat)).map(r=>r.id),[fresh.messageId]);
+  f.ctx.chat[0]=clone(f.state.disk[0]);
+  await f.emit('GENERATION_AFTER_COMMANDS','normal');
+  assert.equal(reopened.status().error,'');
+  assert(f.ctx.chat[0].mes.includes('新消息'));assert(!f.ctx.chat[0].mes.includes('已删除的测试消息'));
+  reopened.dispose();
+ });
  test(`${tt?'TT':'ST'} partial phone-first commit recovers after reload without resurrecting deletion`,async()=>{
   const f=supplementFixture(tt),a=await send(f,'删掉我'),b=await begin(f);
   pencil(f,s=>s.replace('\n删掉我\n','\n\n'));f.state.disk=clone(f.ctx.chat);f.state.failWrite=true;assert.equal(await b.reconcile(),false);assert.equal((await f.store.read()).messages.length,0);assert(f.ctx.chat[0].extra[SUPPLEMENT_KEY].batches[0].entries.length===1);b.dispose();f.state.failWrite=false;

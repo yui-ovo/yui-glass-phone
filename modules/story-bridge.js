@@ -1,6 +1,5 @@
-import {planFloor,syncActiveSwipe} from './supplement-reconcile.js';
+import {planFloor} from './supplement-reconcile.js';
 import {setPhoneSync} from './sync-events.js';
-import {clone} from './contacts.js';
 import { createMessageStore } from './message-host.js';
 import { pendingSupplement, formatSupplement, validateSupplementSize, digest, makeReceipt, supplementBlocks, SUPPLEMENT_KEY } from './supplement.js';
 import { captureSupplementHost, supplementSupported } from './supplement-host.js';
@@ -12,11 +11,12 @@ export const storyBridgeSupported=supplementSupported;
 const instances=new WeakMap();
 export function createStoryBridge(win,profiles,notify=()=>{},onHistory=()=>{}) {
   instances.get(win)?.dispose();let dead=false,epoch=0,controller=new AbortController(),pending=null,blocked='',busy=false,syncTask=null;const removers=[];
+  let detachedHistory;
   const context=()=>win.SillyTavern?.getContext();
   function removeLegacy(){const ctx=context();if(ctx?.extensionPrompts)delete ctx.extensionPrompts[STORY_PROMPT_KEY];}
   const tell=message=>{notify(message);win.toastr?.warning?.(message,'手机补记');};
   function invalidate(){removeLegacy();}
-  function switchChat(){epoch++;controller.abort();controller=new AbortController();pending=null;blocked='';removeLegacy();}
+  function switchChat(){detachedHistory=undefined;epoch++;controller.abort();controller=new AbortController();pending=null;blocked='';removeLegacy();}
   async function retryAppend(){
     if(!pending||busy)return;busy=true;const operation=pending,ticket=epoch;
     try{
@@ -59,6 +59,7 @@ export function createStoryBridge(win,profiles,notify=()=>{},onHistory=()=>{}) {
           if(!chat[index]?.extra?.[SUPPLEMENT_KEY]?.batches?.some(r=>r.archiveId===session.book.id))continue;
           profiles.assertSession(session,signal);if(dead||ticket!==epoch)return false;
           const host=captureSupplementHost(win,session,profiles,signal,index),history=await store.read();
+          detachedHistory={archiveId:history.archiveId,detachedSupplementIds:history.detachedSupplementIds};
           const plan=await planFloor(win,session.book,history,host.before);host.guard();
           if(!plan.changed)continue;
           const disk=await host.read();host.guard();if(!sameJson(disk.message,host.before))throw Error('正文编辑尚未保存或磁盘内容不同，请保存楼层后核对');
@@ -74,15 +75,32 @@ export function createStoryBridge(win,profiles,notify=()=>{},onHistory=()=>{}) {
   }
   async function detachMissing(){
     if(busy||syncTask||pending)throw Error('请先等待正在进行的补记操作');
-    const signal=controller.signal,session=await profiles.load(signal),ctx=context(),store=createMessageStore(win,profiles,session,signal);
-    for(let index=0;index<ctx.chat.length;index++){
-      if(!ctx.chat[index]?.extra?.[SUPPLEMENT_KEY])continue;
-      const missing=supplementBlocks(ctx.chat[index],{allowMissing:true}).filter(b=>b.text===null&&b.receipt.archiveId===session.book.id);if(!missing.length)continue;
-      const host=captureSupplementHost(win,session,profiles,signal,index),next=clone(host.before),history=await store.read();
-      await store.reconcile({expectedRevision:history.revision,synced:missing.flatMap(b=>b.receipt.sourceIds)});
-      next.extra[SUPPLEMENT_KEY].batches=next.extra[SUPPLEMENT_KEY].batches.filter(r=>!missing.some(b=>b.receipt.batchId===r.batchId));syncActiveSwipe(next);await host.commit(next);
-    }
-    blocked='';await onHistory();return reconcile();
+    busy=true;
+    const signal=controller.signal;
+    try{
+      const session=await profiles.load(signal),ctx=context(),store=createMessageStore(win,profiles,session,signal);
+      const history=await store.read(),options={allowMissing:true,history},confirmed=[],guards=[];
+      for(let index=0;index<ctx.chat.length;index++){
+        const missing=supplementBlocks(ctx.chat[index],options).filter(b=>b.text===null&&b.receipt.archiveId===session.book.id);
+        if(!missing.length)continue;
+        const host=captureSupplementHost(win,session,profiles,signal,index),disk=(await host.read()).message;
+        host.guard();
+        if(!disk||disk.is_user!==false||disk.swipe_id!==host.before.swipe_id)throw Error('当前楼层与酒馆保存的备选回复不同，请重新打开此存档后核对。');
+        const saved=supplementBlocks(disk,{allowMissing:true});
+        for(const {receipt} of missing){
+          const copy=saved.find(b=>b.receipt.batchId===receipt.batchId);
+          if(copy ? copy.text!==null||!sameJson(receipt,copy.receipt) : disk.mes!==host.before.mes)
+            throw Error('酒馆存档尚未确认这段补记已删除。请在正文小铅笔中确认并保存删除，再回来解除关联。');
+          confirmed.push(receipt);
+        }
+        guards.push(()=>{host.guard();if(host.target.swipe_id!==host.before.swipe_id||host.target.mes!==host.before.mes||!sameJson(host.target.extra?.[SUPPLEMENT_KEY],host.before.extra?.[SUPPLEMENT_KEY]))throw Error('楼层已变化，请重新核对。');});
+      }
+      for(const guard of guards)guard();
+      if(confirmed.length)await store.reconcile({expectedRevision:history.revision,detached:confirmed.map(r=>r.batchId),synced:confirmed.flatMap(r=>r.sourceIds)});
+      profiles.assertSession(session,signal);
+    }finally{busy=false;}
+    if(!await reconcile())throw Error(blocked||'请在当前存档重新核对。');
+    await onHistory();return true;
   }
   const removeSync=setPhoneSync(win,()=>reconcile(),()=>({busy:busy||!!syncTask,error:blocked}));
   async function prepare(type,options={},dryRun=false){
@@ -110,7 +128,12 @@ export function createStoryBridge(win,profiles,notify=()=>{},onHistory=()=>{}) {
     if(pending||busy||syncTask||blocked){abort(true);tell('手机补记尚未确认：'+(blocked||'请稍后重试'));return;}
     if(![undefined,'normal'].includes(type))return;
     const latest=context()?.chat?.findLast(m=>m?.is_user===false),receipts=latest?.extra?.[SUPPLEMENT_KEY]?.batches||[];
-    if(receipts.some(r=>!chat.some(m=>m.mes?.includes(`【Yui手机交流补记 ${r.batchId}】`)))){abort(true);tell('正文输入未包含手机补记，请检查隐藏楼层、输入正则及上下文范围');}
+    let required=receipts;
+    if(detachedHistory?.detachedSupplementIds?.length){
+      try{required=supplementBlocks(latest,{history:detachedHistory}).map(b=>b.receipt);}
+      catch(e){abort(true);tell(e.message);return;}
+    }
+    if(required.some(r=>!chat.some(m=>m.mes?.includes(`【Yui手机交流补记 ${r.batchId}】`)))){abort(true);tell('正文输入未包含手机补记，请检查隐藏楼层、输入正则及上下文范围');}
   };
   win[SUPPLEMENT_INTERCEPTOR]=intercept;removeLegacy();
   const ctx=context();if(ctx?.eventSource?.on){const listen=(name,fn)=>{const event=ctx.eventTypes?.[name];if(event){ctx.eventSource.on(event,fn);removers.push(()=>ctx.eventSource.removeListener(event,fn));}};

@@ -3,7 +3,7 @@ export function decorateSupplements(win) {
   const doc=win.document;if(!doc?.createTreeWalker)return;
   let chat;try{chat=win.SillyTavern?.getContext()?.chat;}catch{return;}if(!Array.isArray(chat))return;
   for(let index=0;index<chat.length;index++){
-    let blocks;try{blocks=supplementBlocks(chat[index]);}catch{continue;}
+    let blocks;try{blocks=supplementBlocks(chat[index],{allowMissing:true}).filter(block=>block.text!==null);}catch{continue;}
     const container=doc.querySelector(`#chat .mes[mesid="${index}"] .mes_text`);if(!container)continue;
     for(const block of blocks){
       const existing=container.querySelector(`[data-yui-batch="${block.receipt.batchId}"]`);

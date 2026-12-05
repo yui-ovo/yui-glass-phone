@@ -3,7 +3,7 @@ import { kindOf } from './rich-messages.js';
 import { validateText,validateHistory,messagePersonId } from './messages.js';
 import { supplementBlocks,entryStart,entryEnd,unplain,plain,digest,sourceValue,messageRow,formatSupplement,legacySupplement,makeReceipt,SUPPLEMENT_KEY } from './supplement.js';
 
-export function applyReconciliation(history,{expectedRevision,changes=[],synced=[]}){
+export function applyReconciliation(history,{expectedRevision,changes=[],synced=[],detached=[]}){
   if(history.revision!==expectedRevision)throw Error('手机消息已变化，请重新核对；未覆盖新内容');
   const next=clone(history),ids=new Set();
   for(const change of changes){
@@ -13,6 +13,7 @@ export function applyReconciliation(history,{expectedRevision,changes=[],synced=
     else {if(!['text','narration'].includes(kindOf(m)))throw Error('表情包和转账只能删除，请在手机内操作转账状态');validateText(change.text);m.text=change.text;m.editedAt=new Date().toISOString();}
   }
   next.storySyncedIds=[...new Set([...(next.storySyncedIds||[]),...synced])];
+  if(detached.length)next.detachedSupplementIds=[...new Set([...(next.detachedSupplementIds||[]),...detached])];
   if(sameJson(history,next))return history;
   next.version=Math.max(2,next.version);next.revision++;return validateHistory(next,history.archiveId);
 }
@@ -27,7 +28,7 @@ function parseEntries(block){
   return byId;
 }
 export async function planFloor(win,book,history,message){
-  const blocks=supplementBlocks(message),changes=[],seen=new Set(),synced=[],models=[];
+  const blocks=supplementBlocks(message,{history}),changes=[],seen=new Set(),synced=[],models=[];
   for(const block of blocks){
     const r=block.receipt;if(r.archiveId!==book.id)continue;synced.push(...r.sourceIds);
     if(r.version===1){
@@ -57,6 +58,7 @@ export async function planFloor(win,book,history,message){
     }
     models.push({block,ids:r.sourceIds,headers});
   }
+  if(!models.length)return {next:message,changes,synced,nextHistory:history,changed:false};
   const nextHistory=applyReconciliation(history,{expectedRevision:history.revision,changes,synced});
   const next=clone(message);let body=message.mes;
   for(const {block,ids,headers} of models){const rows=ids.map(id=>nextHistory.messages.find(m=>m.messageId===id)).filter(Boolean).map(m=>{const row=messageRow(book,nextHistory,m),old=headers?.get(m.messageId);if(old&&row.type!=='narration'){const end=old.lastIndexOf('\n内容：\n'),prefix=old.slice(0,end),quoteAt=prefix.indexOf('\n引用：');row.header=(quoteAt<0?prefix:prefix.slice(0,quoteAt))+(row.quote?'\n引用：'+plain(row.quote):'')+old.slice(end);}return row;});
