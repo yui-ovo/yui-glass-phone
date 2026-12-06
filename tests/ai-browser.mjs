@@ -78,7 +78,21 @@ try {
     assert.equal(await preview.getAttribute('src'),selfPortrait);
     await b(page,'保存我的名片').click();await wait(async()=> (await page.locator('.profile-status').textContent()).includes('已保存到当前存档'),'self');await b(page,'取消').click();await b(page,'我的名片').click();assert.equal(await preview.getAttribute('src'),selfPortrait);await b(page,'取消').click();await openChat(page);
     await input(page).fill('手机测试🙂\n第二行');await b(page,'发送').click();await wait(async()=>await input(page).inputValue()==='','manual');await b(page,'让对方回复').click();assert.equal(requests.length,1);
-    await page.waitForTimeout(850);await b(page,'让对方回复').click();await wait(async()=>await bubbles(page).count()===5,'reply');
+    await page.waitForTimeout(850);
+    await page.locator('.real-messages').evaluate(scroll=>{
+      window.arrivalSteps=[];
+      const observer=new MutationObserver(()=>{
+        const rows=[...scroll.querySelectorAll('.sp-message-cv2:not(.self) .sp-message-bubble-cv2')];
+        if(rows.length && rows.length!==window.arrivalSteps.at(-1)?.count)
+          window.arrivalSteps.push({count:rows.length,time:performance.now(),text:rows.at(-1).textContent});
+        if(rows.length===4)observer.disconnect();
+      });
+      observer.observe(scroll,{childList:true});
+    });
+    await b(page,'让对方回复').click();await wait(async()=>await bubbles(page).count()===5,'reply');
+    const arrivals=await page.evaluate(()=>window.arrivalSteps);
+    assert.deepEqual(arrivals.map(s=>s.count),[1,2,3,4]);assert.deepEqual(arrivals.map(s=>s.text),['?','真没给我备注啊','1101那位','刚落地 有点想见你']);
+    assert(arrivals[3].time-arrivals[0].time>=400 && arrivals[3].time-arrivals[0].time<2000);
     assert(!('max_tokens' in requests.at(-1)));const sent=JSON.stringify(requests.at(-1).messages);assert(sent.includes('这是来源卡资料'));assert(sent.includes('只读取当前选中的人设'));assert(sent.includes('爱用表情'));assert(sent.includes('喜欢简短文字'));assert(!sent.includes('不得发出这段资料'));assert(sent.includes('手机测试'));
     assert.equal(await page.locator('.sp-message-bubble-cv2 img').count(),0);assert.equal(await page.locator('.real-messages .sp-message-cv2:not(.self)').count(),4);
     await wait(async()=>!(await page.locator('.pending-message').count()),'confirmed reply');

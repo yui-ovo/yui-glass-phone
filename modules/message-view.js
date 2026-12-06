@@ -97,10 +97,45 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
     if (outgoing) row.append(main, avatar(self)); else row.append(avatar(person), main);
     if (!pending) actions.decorate(row, message); return row;
   }
-  function paint() {
+  const win = wrap.ownerDocument.defaultView;
+  const arrivalTimes = new Map(), waitingRows = new Map();
+  let revealTimer;
+  function arrivingBubble(message, now) {
+    const row = bubble(message), start = arrivalTimes.get(message.messageId);
+    if (start !== undefined && now - start < 180) {
+      row.classList.add('phone-reply-arrival');
+      row.style.animationDelay = `${Math.min(0, start - now)}ms`;
+    }
+    return row;
+  }
+  function revealDue() {
+    win.clearTimeout(revealTimer);
+    if (!active || !waitingRows.size) return;
+    const now = win.performance.now();
+    const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60;
+    for (const [id, {message, slot}] of waitingRows) {
+      const remaining = arrivalTimes.get(id) - now;
+      if (remaining > 0) {
+        revealTimer = win.setTimeout(revealDue, Math.ceil(remaining));
+        break;
+      }
+      slot.replaceWith(arrivingBubble(message, now));
+      waitingRows.delete(id);
+    }
+    if (follow) scroll.scrollTop = scroll.scrollHeight;
+  }
+  function paint(event) {
     if (!active) return;
     const history = messenger.history(), state = messenger.draft(person.id), status = messenger.status();
     const nearEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60, previousTop = scroll.scrollTop,previousHeight=scroll.scrollHeight,growing=loadingEarlier;loadingEarlier=false;
+    if (event?.personId === person.id && event.arrivals?.length && wrap.getClientRects().length) {
+      const now = win.performance.now(), arrivals = event.arrivals.slice(-visibleCount);
+      const interval = Math.min(230, 1400 / Math.max(1, arrivals.length - 1));
+      arrivalTimes.clear();
+      arrivals.forEach((message, index) => arrivalTimes.set(message.messageId, now + index * interval));
+    }
+    win.clearTimeout(revealTimer);
+    waitingRows.clear();
     actions.paint(); attachments.paint();
     scroll.replaceChildren();
     if (history) {
@@ -116,14 +151,24 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
       if(range.nearCapacity)info.append(el('p','',`当前存档已保存 ${range.stored}/${range.max} 条，文字总容量也有限制。达到上限会停止新增，不自动删除旧消息。`));
       scroll.append(info);
       if(messages.length>visibleCount)scroll.append(button(`查看更早消息（还有 ${messages.length-visibleCount} 条）`,()=>{visibleCount+=50;loadingEarlier=true;paint();},'history-more'));
-      for (const message of messages.slice(-visibleCount)) scroll.append(bubble(message));
+      const now = win.performance.now();
+      for (const message of messages.slice(-visibleCount)) {
+        if (arrivalTimes.get(message.messageId) > now) {
+          const slot = wrap.ownerDocument.createComment('incoming message');
+          scroll.append(slot);
+          waitingRows.set(message.messageId, {message, slot});
+        } else scroll.append(arrivingBubble(message, now));
+      }
     }
     if (status.error) {
       scroll.append(el('p', 'profile-help', status.error), button('重新读取消息', () => { void messenger.refresh(); }));
     }
     const op = state.operation;
     if (op) {
-      for (const message of op.delivery?.messages || [op.message]) if (message && !history?.messages.some(m => m.messageId === message.messageId)) scroll.append(bubble(message, true));
+      const incoming = op.delivery ? op.delivery.incoming : op.message?.source === 'ai-reply';
+      if (!incoming || !op.busy) {
+        for (const message of op.delivery?.messages || [op.message]) if (message && !history?.messages.some(m => m.messageId === message.messageId)) scroll.append(bubble(message, true));
+      }
       const panel = el('div', 'message-pending-status'); panel.append(el('p', 'profile-help', op.busy ? '正在保存…' : op.error));
       if (!op.busy) panel.append(button('核对并重试', () => { void messenger.retry(person.id); }), button('重新读取消息', () => { void messenger.refresh(); }), button('结束消息核对', () => {
         if (wrap.ownerDocument.defaultView.confirm('停止重试并重新读取？当前输入会保留，未保存的 AI 回复会被放弃，已经保存的消息不会删除。')) void messenger.endSend(person.id);
@@ -139,10 +184,10 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
       quoteDraft.append(el('span', '', original ? `引用：${original.text}` : '引用：原消息已删除'), cancel);
     }
     feedback.textContent = ''; controls(); const targetTop=growing?previousTop+scroll.scrollHeight-previousHeight:nearEnd?scroll.scrollHeight:previousTop;scroll.scrollTop=targetTop;
-    queueMicrotask(() => { if (active && scroll.isConnected) scroll.scrollTop = targetTop; });
+    queueMicrotask(() => { if (active && scroll.isConnected) { scroll.scrollTop = targetTop; revealDue(); } });
   }
   const actions = createMessageActions({wrap, scroll, person, messenger, el, button, repaint: paint});
   const attachments = createAttachments({wrap, person, messenger, el, button});
   const unsubscribe = messenger.subscribe(paint); paint();
-  return () => { active = false; observer.disconnect(); unsubscribe(); actions.dispose(); attachments.dispose(); };
+  return () => { active = false; win.clearTimeout(revealTimer); observer.disconnect(); unsubscribe(); actions.dispose(); attachments.dispose(); };
 }

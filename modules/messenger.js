@@ -14,7 +14,7 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
   let lastRequest;
   let epoch = 0, store, history, error = '', reading = false, session, sessionSignal, job, change, library;
   const drafts = new Map(), listeners = new Set();
-  const emit = () => { for (const fn of [...listeners]) fn(); };
+  const emit = event => { for (const fn of [...listeners]) fn(event); };
   const draft = id => { if (!drafts.has(id)) drafts.set(id, { text: '', edit: 0, operation: null, aiError: '', replyAfter: 0, quoteId: undefined, editing: undefined }); return drafts.get(id); };
   function cancelReply(id) {
     if (job && (!id || job.id === id)) { const cancelled = job; job = undefined; if (cancelled.log) cancelled.log.state = '已停止回复'; cancelled.controller.abort(); draft(cancelled.id).aiError = '已停止回复'; onReplyState(); emit(); }
@@ -47,6 +47,8 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
       if (op.clearAttachment && state.attachment && state.attachment.edit === op.clearAttachment.edit) { state.attachment.amount = ''; state.attachment.note = ''; state.attachment.edit++; }
       if(op.clearNarration && state.attachment?.narrationEdit===op.clearNarration.edit){state.attachment.narrationText='';state.attachment.narrationPersistent=false;state.attachment.narrationEdit++;}
       state.operation = null;
+      const incoming = op.delivery ? op.delivery.incoming : op.message.source === 'ai-reply';
+      if (incoming) emit({ personId: id, arrivals: op.delivery?.messages ?? [op.message] });
       await syncPhoneChanges(win);
     } catch (e) { if (ticket === epoch) op.error = `${e.message || '保存未确认'}。可核对并重试，消息可能已写入。`; }
     finally { if (ticket === epoch) { op.busy = false; emit(); } }

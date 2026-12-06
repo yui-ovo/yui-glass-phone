@@ -948,6 +948,16 @@ h1, h2, p { margin: 0; }
 .directory-scroll [hidden] { display: none !important; }
 
 /* Real text records use the original regex phone's cv2 bubbles. */
+@keyframes yui-phone-reply-in {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .real-messages .phone-reply-arrival {
+    transform-origin: left bottom;
+    animation: yui-phone-reply-in 180ms cubic-bezier(.2,.75,.3,1) backwards;
+  }
+}
 .real-messages .sp-message-bubble-cv2 { white-space: pre-wrap; overflow-wrap: anywhere; }
 .page-chat .avatar { width: 34px; height: 34px; font-size: 14px; flex-shrink: 0; }
 .page-chat .sp-message-main-cv2 { max-width: calc(100% - 42px); padding-top: 4px; }
