@@ -31,14 +31,24 @@ export function createAttachments({ wrap, person, messenger, el, button }) {
   function home() {
     view='home'; const {body}=frame('聊天工具');
     body.classList.add('attachment-tools');
-    const paths = { narration:'M4 5h16M4 10h16M4 15h10M4 20h7', sticker:'M15 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h6l8-8V7a4 4 0 0 0-4-4h-2 M13 21v-4a4 4 0 0 1 4-4h4 M8 9h.01 M15 9h.01 M8 13c1 1.5 2.5 2 4 1.5', transfer:'M5 8h14m-4-4 4 4-4 4 M19 16H5m4-4-4 4 4 4' };
-    for(const [label,glyph,run] of [['表情包','sticker',()=>void stickers()],['转账','transfer',transfer],['旁白','narration',narration]]) {
+    const paths = { image:'M3 4h18v16H3z M4 17l5-6 4 4 3-3 4 5 M15 8h2', narration:'M4 5h16M4 10h16M4 15h10M4 20h7', sticker:'M15 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h6l8-8V7a4 4 0 0 0-4-4h-2 M13 21v-4a4 4 0 0 1 4-4h4 M8 9h.01 M15 9h.01 M8 13c1 1.5 2.5 2 4 1.5', transfer:'M5 8h14m-4-4 4 4-4 4 M19 16H5m4-4-4 4 4 4' };
+    for(const [label,glyph,run] of [['表情包','sticker',()=>void stickers()],['转账','transfer',transfer],['旁白','narration',narration],['文生图','image',imagePrompt]]) {
       const item=button('',run,'attachment-tool');item.setAttribute('aria-label',label);
       const tile=el('span','attachment-tool-icon'), svg=wrap.ownerDocument.createElementNS('http://www.w3.org/2000/svg','svg'), path=wrap.ownerDocument.createElementNS('http://www.w3.org/2000/svg','path');
       svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');path.setAttribute('d',paths[glyph]);svg.append(path);tile.append(svg);
       item.append(tile,el('span','attachment-tool-label',label));body.append(item);
     }
     queueMicrotask(()=>{if(active&&view==='home'&&!panel.hidden)body.querySelector('button')?.focus({preventScroll:true});});
+  }
+  function imagePrompt() {
+    view='image';const {body,status}=frame('文生图');
+    const field=el('textarea','narration-input');field.rows=3;field.maxLength=2000;
+    field.setAttribute('aria-label','画面描述');field.placeholder='例如：夜雨中的球场，一把蓝伞靠在长椅旁。';field.value=form.imageDraft||'';
+    field.oninput=()=>{form.imageDraft=field.value;};
+    body.append(field,el('p','profile-help','先发送图片描述，再点气泡上的“生成图片”。服务可在小手机设置的“生图接口”中选择。'),button('发送图片描述',()=>{
+      try { if(!field.value.trim())throw Error('请输入画面描述');messenger.sendImage(person.id,field.value);form.imageDraft='';close(); }
+      catch(error){status.textContent=error.message;}
+    },'profile-action primary'));
   }
   function transfer() {
     view='transfer'; const {body,status}=frame('转账');

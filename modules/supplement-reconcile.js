@@ -39,7 +39,7 @@ export async function planFloor(win,book,history,message){
     }
     const parsed=parseEntries(block),headers=new Map();
     for(const e of r.entries){
-      if(!r.sourceIds.includes(e.id)||seen.has(e.id)||!['text','sticker','transfer','narration'].includes(e.type)||![e.sourceHash,e.textHash,e.headerHash].every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h)))throw Error('消息对应关系重复或损坏');seen.add(e.id);
+      if(!r.sourceIds.includes(e.id)||seen.has(e.id)||!['text','sticker','transfer','narration','image','voice'].includes(e.type)||![e.sourceHash,e.textHash,e.headerHash].every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h)))throw Error('消息对应关系重复或损坏');seen.add(e.id);
       const m=history.messages.find(m=>m.messageId===e.id);if(m&&(messagePersonId(m)!==e.personId||kindOf(m)!==e.type))throw Error('消息身份或类型不符');
       if(!m&&!history.deletedMessageIds?.includes(e.id))throw Error('关联手机消息缺失，未自动删除正文');
       let text=null;

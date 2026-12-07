@@ -71,5 +71,21 @@ try {
   await page.evaluate(()=>floor('苏雨豪'));
   await host.locator('.sp-message-cv2:not(.self)').first().waitFor();
   assert.equal(await host.locator('button.side-toggle').count(),0);
+  await page.evaluate(async()=>{
+    const {spokenLines,installStoryVoice,storyVoiceKey}=await import('/modules/story-voice.js');
+    const raw='<think>“内部”</think><content>他看着我：“到家了。”<br>“早点睡。”</content><options>“选项”</options>';
+    window.voiceCalls=[];
+    testCard.chat=[{name:'苏雨豪',is_user:false,mes:raw}];
+    testCard.SlashCommandParser={commands:{speak:{callback:async(args,text)=>voiceCalls.push([args.voice,text])}}};
+    localStorage.setItem(storyVoiceKey,'1');
+    const floor=document.createElement('div');floor.className='mes';floor.setAttribute('mesid','0');
+    floor.innerHTML='<div class="mes_text"><pre><code></code></pre></div>';
+    floor.querySelector('code').textContent='Yui私聊|沈子泓|苏雨豪\n21:00|苏雨豪|语音|3|早点睡。';
+    document.querySelector('#chat').replaceChildren(floor);
+    installStoryVoice(document);
+  });
+  await page.getByRole('button',{name:'▷ 听台词'}).click();
+  await host.getByRole('button',{name:'▷ 3″'}).click();
+  assert.deepEqual(await page.evaluate(()=>voiceCalls),[['苏雨豪','到家了。\n早点睡。'],['苏雨豪','早点睡。']]);
   console.log('PASS inline display, quote, sides, width, floor replacement and restoration');
 } finally {await browser.close();server.close();}

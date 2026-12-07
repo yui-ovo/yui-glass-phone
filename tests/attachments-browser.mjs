@@ -30,10 +30,10 @@ try{
   await add(p,'好友甲');await add(p,'好友乙');await chat(p);
   await b(p,'添加附件').click();
   assert.equal(await b(p,'添加附件').getAttribute('aria-expanded'),'true');
-  const grid=p.locator('.attachment-panel[data-view="home"]');assert.equal(await grid.locator('.attachment-tool').count(),3);
+  const grid=p.locator('.attachment-panel[data-view="home"]');assert.equal(await grid.locator('.attachment-tool').count(),4);
   const panelBounds=await grid.boundingBox(),aBounds=await b(p,'表情包').boundingBox(),bBounds=await b(p,'转账').boundingBox(),composerBounds=await p.locator('.text-composer').boundingBox();
   assert(Math.abs(aBounds.y-bBounds.y)<2);assert(aBounds.width<90);assert(panelBounds.height<135);assert(panelBounds.y+panelBounds.height<=composerBounds.y+1);
-  assert.equal(await grid.locator('svg').count(),3);assert.equal(await grid.locator('.profile-action').count(),0);
+  assert.equal(await grid.locator('svg').count(),4);assert.equal(await grid.locator('.profile-action').count(),0);
   await p.screenshot({path:path.join(root,`test-results/attachments-tools-${tt?'tt':'st'}.png`)});
   await b(p,'添加附件').click();assert(await grid.isHidden());await b(p,'添加附件').click();await p.locator('.real-messages').click({position:{x:20,y:30}});assert(await grid.isHidden());
   await b(p,'添加附件').click();await p.keyboard.press('Escape');assert(await grid.isHidden());
@@ -140,6 +140,32 @@ try{
   await b(p,'添加附件').click();await b(p,'表情包').click();await b(p,'批量测试').click();await wait(async()=>await p.locator('.sticker-send').count()===40,'first batch retained');await b(p,'添加表情包').click();await wait(()=>b(p,'保存到表情包').isEnabled(),'cancel settled');assert.equal((await bulk.inputValue()).split('\n').length,2);
   await b(p,'保存到表情包').click();await wait(async()=>await p.locator('.sticker-send').count()===42,'retry remaining after close');await b(p,'关闭附件面板').click();
 
+  await p.evaluate(()=>{
+    const original=SillyTavern.getContext;
+    window.drawCalls=[];
+    SillyTavern.getContext=()=>({...original(),SlashCommandParser:{commands:{imagine:{callback:async(args,prompt)=>{drawCalls.push([args.quiet,prompt]);return '/sticker-fixture/fixed.png';}}}}});
+  });
+  await b(p,'添加附件').click();await b(p,'文生图').click();
+  await p.getByLabel('画面描述').fill('球场边的蓝伞');await b(p,'发送图片描述').click();
+  await b(p,'生成图片').waitFor();assert.equal(await p.evaluate(()=>drawCalls.length),0);
+  await b(p,'生成图片').click();await p.locator('.phone-generated-image').waitFor();
+  await chat(p);await p.locator('.phone-generated-image').waitFor();
+  assert.deepEqual(await p.evaluate(()=>drawCalls),[['true','画面：球场边的蓝伞']]);
+  await b(p,'返回手机桌面').click();await b(p,'打开设置').click();await b(p,'生图接口').click();
+  await p.getByLabel('生图方式').selectOption('api');
+  await p.getByLabel('服务地址').fill('https://img.fixture.test/v1');await p.getByLabel('生图模型').fill('fixture-image');
+  await p.getByLabel('接口密钥').fill('fixture-image-key');await b(p,'保存生图接口').click();
+  let images=0;
+  await p.route('https://img.fixture.test/**',async route=>{
+    if(route.request().method()==='OPTIONS'){await route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'POST'}});return;}
+    assert(route.request().url().endsWith('/v1/images/generations'));assert.equal(route.request().headers().authorization,'Bearer fixture-image-key');
+    assert.deepEqual(route.request().postDataJSON(),{model:'fixture-image',prompt:'玻璃窗上的雨滴',n:1});images++;
+    await route.fulfill({json:{data:[{b64_json:'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}]}});
+  });
+  await chat(p);await b(p,'添加附件').click();await b(p,'文生图').click();await p.getByLabel('画面描述').fill('玻璃窗上的雨滴');await b(p,'发送图片描述').click();
+  await b(p,'生成图片').click();await p.locator('.phone-generated-image[src^="data:"]').waitFor();
+  await p.reload();await b(p,'打开消息').click();await b(p,'打开聊天：好友甲').click();
+  await p.locator('.phone-generated-image[src^="data:"]').waitFor();assert.equal(images,1);
   const before=await histories(p,tt);mode='delay';await p.waitForTimeout(850);await b(p,'让对方回复').click();await wait(()=>requests.length===4,'switch request');await p.evaluate(()=>profileMock.switch('0','second-chat'));release();await wait(()=>b(p,'登记人物').count(),'switched archive');assert.equal(await p.locator('.contact-row').count(),0);assert.deepEqual(await histories(p,tt),before);
   await p.evaluate(()=>profileMock.switch('1','different-card'));await wait(()=>b(p,'登记人物').count(),'different card');assert.equal(await p.locator('.contact-row').count(),0);assert.equal(await p.evaluate(()=>localStorage.getItem('tavern_friends_old')),'UNCHANGED');
   assert.deepEqual(errors,[]);console.log(`PASS ${tt?'TT':'ST'} attachments: gray UI, validation, preserved draft, local import/library, safe text, own and AI stickers/transfers, receipt/retry atomicity, refresh, hidden asset history, other friends/archives, cancelled AI, old storage unchanged`);await context.close();

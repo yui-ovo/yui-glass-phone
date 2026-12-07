@@ -1,3 +1,4 @@
+import { mediaControl } from './media.js';
 import {displayName} from './contacts.js';
 import {historyRange} from './history-range.js';
 import {phoneSyncStatus} from './sync-events.js';
@@ -74,7 +75,12 @@ export function mountConversation({ wrap, scroll, person, self, messenger, el, b
     const row = el('div', 'sp-message-cv2' + suffix), main = el('div', 'sp-message-main-cv2' + suffix);
     row.dataset.messageId = message.messageId; if (pending) row.classList.add('pending-message');
     const line = el('div', 'sp-message-row-cv2' + suffix), text = el('div', 'sp-message-bubble-cv2' + suffix, message.text);
-    if (kindOf(message) === 'sticker') {
+    if (['image','voice'].includes(kindOf(message)) && !pending) {
+      text.replaceChildren(mediaControl(wrap.ownerDocument, {
+        kind:kindOf(message), description:message.mediaText, speaker:(outgoing?self:person).name,
+        cacheKey:JSON.stringify([message.archiveId,message.messageId]), signal:messenger.sessionSignal(), canTap:actions.canTap
+      }));
+    } else if (kindOf(message) === 'sticker') {
       text.classList.add('sticker-bubble'); text.replaceChildren();
       const img = el('img', 'message-sticker'); img.alt = message.sticker.description; img.loading = 'lazy'; text.append(img);
       const fallback = el('span','sticker-missing',message.sticker.description);text.append(fallback);

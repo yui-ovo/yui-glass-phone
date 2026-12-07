@@ -16,6 +16,12 @@ function fixture(tt=false){
   if(tt)win.__TAURITAVERN__={api:{chat:{open:()=>({store:{async listKeys(){if(state.uncertain){state.uncertain=false;throw Error('确认失败');}return [...state.data.keys()];},async getJson({key}){return clone(state.data.get(key));},async setJson({key,value}){state.writes++;if(state.delay)await state.delay;if(state.fail)throw Error('失败');state.data.set(key,clone(value));if(state.failAfter)state.uncertain=true;},async renameKey(){}}})}}};
   const signal=new AbortController().signal,store=createMessageStore(win,profiles,session,signal);return {book,friend,session,state,win,profiles,signal,store};
 }
+test('voice and image replies survive delivery and retain only text in chat context',async()=>{
+ const parsed=parseReply(JSON.stringify({phoneReply:1,messages:[{type:'voice',text:'晚安'},{type:'image',text:'书桌上的灯'}],settlements:[]}));
+ let history=newHistory('a');history=await apply(history,createDelivery(history,'p',parsed.messages,[],true));
+ assert.deepEqual(history.messages.map(summary),['[语音] 晚安','[图片] 书桌上的灯']);
+ assert(JSON.stringify(buildPrompt({},history,'p',20)).includes('书桌上的灯'));
+});
 test('money uses cents, rejects negatives, exponent, suffixes, zero, excess precision and bounds',()=>{
   assert.equal(parseAmount('0.01'),1);assert.equal(parseAmount(' 5.2 '),520);assert.equal(parseAmount('1000000'),100000000);
   for(const v of ['-1','1e3','5元','0','1.001','1000000.01','Infinity','NaN','01','+5',''])assert.throws(()=>parseAmount(v));

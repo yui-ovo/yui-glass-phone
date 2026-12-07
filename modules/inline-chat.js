@@ -1,3 +1,5 @@
+import { mediaControl } from './media.js';
+
 // Fenced text survives Markdown rendering and remains readable in saved floors.
 // First line identifies the format even when the host strips the language class.
 export function parseInlineChat(raw) {
@@ -44,7 +46,7 @@ function renderThread(host, thread, stylesheet, assets) {
   layout.textContent = ':host { all:initial; display:block; position:static; pointer-events:auto; color-scheme:dark; font:12px/1.5 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif; color:#eeeaf3; margin:10px 0; } .thread { box-sizing:border-box; width:100%; margin:0; padding:0; } .thread .side-toggle { display:inline-flex; flex:none; appearance:none; background:transparent; border:0; padding:0; margin:0; border-radius:50%; cursor:pointer; } .thread .sp-message-cv2 { margin:8px 0; } .thread .avatar img { position:absolute; inset:0; object-fit:cover; width:100%; height:100%; } .thread .transfer-bubble { cursor:default; min-width:0; } .thread .sp-message-bubble-cv2 { overflow-wrap:anywhere; user-select:text; }';
   const section = node('section','thread page-chat real-messages');
   section.setAttribute('aria-label',label(right)+'与'+label(left)+'的私聊');
-  for (const {time,sender,type,values:[first,second]} of thread.messages) {
+  for (const [index,{time,sender,type,values:[first,second]}] of thread.messages.entries()) {
     if (type === '提示') {
       const line = node('div','sp-system-row-cv2');
       line.append(node('span','sp-system-pill-cv2',time+' · '+first));
@@ -61,6 +63,9 @@ function renderThread(host, thread, stylesheet, assets) {
     if (type === '转账' || type === '红包') {
       bubble.classList.add('transfer-bubble');
       bubble.append(node('span','transfer-caption',type),node('strong','transfer-amount','¥'+first),node('span','transfer-note',second));
+    } else if ((type === '语音' || type === '图片') && assets?.media) {
+      const options=assets.media(sender,host,index,thread);
+      bubble.append(mediaControl(doc,{...options,kind:type==='语音'?'voice':'image',description:type==='语音'?second:first,duration:type==='语音'?first:undefined}));
     } else if (type === '语音') {
       bubble.append(node('span','sp-voice-duration-cv2',first+'″'),node('div','sp-voice-text-cv2',second));
     } else if (type === '定位') {

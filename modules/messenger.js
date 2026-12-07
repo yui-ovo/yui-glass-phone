@@ -151,6 +151,7 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
     async sendSticker(id, assetId, signal) { const state = draft(id); if (state.sendingSticker) return; state.sendingSticker = true;
       try { const ticket = epoch, captured = library; const asset = await captured.get(assetId); if (ticket !== epoch || signal?.aborted) return; if (!asset || asset.hidden) throw Error('找不到可用的表情包'); deliver(id, [stickerPayload(asset)]); }
       finally { state.sendingSticker = false; } },
+    sendImage(id, description) { deliver(id, [{kind:'image',mediaText:description.trim()}]); },
     sendTransfer(id, amount, note) { const state = draft(id); deliver(id, [transferPayload(amount, note)], [], {edit: state.attachment?.edit}); },
     addNarration(id,text,persistent){const state=draft(id),op=deliver(id,[narrationPayload(text,persistent)]);op.clearNarration={edit:state.attachment?.narrationEdit};},
     settleTransfer(id, messageId, action) { deliver(id, [], [{messageId, action}]); },
@@ -174,7 +175,7 @@ export function createMessenger(win, profiles, onReplyState = () => {}) {
     retry: id => execute(id), refresh: () => refresh(true),
     async endSend(id) { const state = draft(id), op = state.operation, ticket = epoch; if (!op || op.busy) return; await refresh(); if (ticket === epoch && state.operation === op && history) { state.operation = null; emit(); } },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    dirty: () => !!job || !!change || [...drafts.values()].some(d => d.text.length || d.operation || d.editing || d.quoteId || d.sendingSticker || d.attachment && (d.attachment.busy || d.attachment.narrationText || d.attachment.amount || d.attachment.note || d.attachment.urls || d.attachment.description || d.attachment.files?.length || Object.keys(d.attachment.assetEdits || {}).length || Object.keys(d.attachment.groupDrafts || {}).length || d.attachment.fileDescriptions?.length || d.attachment.newCategory)),
+    dirty: () => !!job || !!change || [...drafts.values()].some(d => d.text.length || d.operation || d.editing || d.quoteId || d.sendingSticker || d.attachment && (d.attachment.busy || d.attachment.imageDraft || d.attachment.narrationText || d.attachment.amount || d.attachment.note || d.attachment.urls || d.attachment.description || d.attachment.files?.length || Object.keys(d.attachment.assetEdits || {}).length || Object.keys(d.attachment.groupDrafts || {}).length || d.attachment.fileDescriptions?.length || d.attachment.newCategory)),
     reset() { cancelReply(); lastRequest = undefined; onReplyState(); epoch++; drafts.clear(); change = undefined; store = undefined; history = undefined; reading = false; error = ''; listeners.clear(); },
   };
 }
