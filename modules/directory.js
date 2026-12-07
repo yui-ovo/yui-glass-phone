@@ -316,7 +316,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     }
     if (target === 'quote-collection') {
       const archive = JSON.stringify([session.account, session.snapshot.locator]);
-      const view = quoteCollection({base, el, button, library:recordings, archive, signal:controller.signal, notify});
+      const view = quoteCollection({base, el, button, library:recordings, archive, signal:controller.signal, notify, chat:win.SillyTavern?.getContext()?.chat});
       clearMessageView = view.dispose;
       return view.wrap;
     }

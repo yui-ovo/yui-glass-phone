@@ -59,7 +59,11 @@ export function createQuoteLibrary(win) {
       // WebKit can reject Blobs in IndexedDB. Store unchanged audio bytes and their MIME type.
       const parts = await Promise.all(clips.map(async blob => ({type:blob.type, bytes:await blob.arrayBuffer()})));
       await transaction(database, ['entries','recordings'], 'readwrite', tx => {
-        tx.objectStore('entries').put(entry);
+        const entries = tx.objectStore('entries');
+        if (replacing && !entry.translation) {
+          const read = entries.get(entry.key);
+          read.onsuccess = () => entries.put({...entry, translation:read.result?.translation || ''});
+        } else entries.put(entry);
         tx.objectStore('recordings').put(parts, entry.key);
       });
     } catch {
@@ -98,6 +102,18 @@ export function createQuoteLibrary(win) {
     async list(archive) {
       return transaction(await db(), ['entries'], 'readonly', tx => tx.objectStore('entries').index('archive').getAll(archive));
     },
+    async fillTranslations(updates) {
+      if (!updates.size) return;
+      await transaction(await db(), ['entries'], 'readwrite', tx => {
+        const store = tx.objectStore('entries');
+        for (const [key, translation] of updates) {
+          const read = store.get(key);
+          read.onsuccess = () => {
+            if (read.result && !read.result.translation) store.put({...read.result, translation});
+          };
+        }
+      });
+    },
     subscribe(listener) {listeners.add(listener); return () => listeners.delete(listener);},
     async listen(archive, speaker, line, options) {
       const key = quoteKey(archive, speaker, line);
@@ -105,7 +121,7 @@ export function createQuoteLibrary(win) {
       const ticket = ++intent;
       if (objectUrl) stop();
       const operation = async () => {
-        const {clips, hostPlayed} = await getRecording({key, archive, speaker, line}, options);
+        const {clips, hostPlayed} = await getRecording({key, archive, speaker, line, translation:options.translation || ''}, options);
         if (!disposed && !options.signal.aborted && ticket === intent && !hostPlayed) await play(clips);
       };
       const job = operation().finally(() => jobs.delete(key));

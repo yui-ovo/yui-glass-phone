@@ -1367,4 +1367,5 @@ h1, h2, p { margin: 0; }
 .quote-recording { display:flex; gap:8px; align-items:center; justify-content:space-between; border-bottom:1px solid #ffffff18; padding:10px 2px; }
 .quote-recording > div { min-width:0; }
 .quote-recording small { opacity:.68; }
+.quote-recording p.quote-translation { font-size:13px; opacity:.8; }
 .quote-recording p { margin:4px 0 0; font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; }

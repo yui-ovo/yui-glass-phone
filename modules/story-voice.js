@@ -1,25 +1,13 @@
 import { quoteKey } from './quote-library.js';
-import { stripReasoning } from './reasoning.js';
+import { quotes, comparable, storyText, translationsIn } from './quote-text.js';
 
-const quotes = /“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"\n]+)"|«([^»]+)»|＂([^＂]+)＂/g;
 const skip = 'pre,code,a,button,input,textarea,select,[contenteditable=true],[hidden],[aria-hidden=true],.mes_reasoning,.yui-inline-thread,.yui-supplement,think,thinking,reasoning,options,status_board,yui_phone,yui_phone_reference_v1,script,style';
 const marks = new Map([['“','”'],['「','」'],['『','』'],['«','»'],['"','"'],['＂','＂']]);
-const comparable = text => text.replace(/[\s*_~\x60\\]/g,'');
-
-function allowedText(raw) {
-  const clean = stripReasoning(raw)
-    .replace(/^\x60{3,}[^\n]*\n[\s\S]*?^\x60{3,}[ \t]*$/gm,'')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g,'')
-    .replace(/<(yui_phone|yui_phone_reference_v1|options|status_board|script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,'');
-  const parts = [...clean.matchAll(/<content\b[^>]*>([\s\S]*?)<\/content\s*>/gi)];
-  return comparable((parts.length ? parts.map(m=>m[1]).join('\n') : clean).replace(/<[^>\n]+>/g,'')
-    .replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
-}
 
 export function installStoryVoice(doc, {recordings, quoteScope}) {
   const win=doc.defaultView, pending=new Set(), bindings=new WeakMap();
   const style=doc.createElement('style');
-  style.textContent='.mes_text button.yui-quote-speaker{display:inline-flex;align-items:center;justify-content:center;vertical-align:-.12em;width:1.55em;height:1.45em;margin:0 .1em;padding:0;border:0;border-radius:.35em;background:transparent;color:inherit;opacity:.7;font:inherit;cursor:pointer;touch-action:manipulation}.yui-quote-speaker:focus-visible{outline:1px solid currentColor}.yui-quote-speaker svg{width:.94em;height:.94em;pointer-events:none}';
+  style.textContent='.mes_text button.yui-quote-speaker{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:1;width:1.55em;height:1.45em;margin:0 .1em;padding:0;border:0;border-radius:.35em;background:transparent;color:inherit;opacity:.7;font:inherit;cursor:pointer;touch-action:manipulation}.yui-quote-speaker:focus-visible{outline:1px solid currentColor}.yui-quote-speaker svg{display:block;flex:none;width:.94em;height:.94em;pointer-events:none}';
   doc.head.append(style);
   let frame, archive, scopeRequest, stopped = false;
   const saved = new Set();
@@ -52,7 +40,8 @@ export function installStoryVoice(doc, {recordings, quoteScope}) {
     const message=messageFor(floor);
     const remaining=new Set(area.querySelectorAll('.yui-quote-speaker'));
     if(message && !floor.querySelector('.edit_textarea')){
-      const source=allowedText(message.mes);
+      const text = storyText(message.mes), source = comparable(text);
+      const translations = translationsIn(text);
       function place(anchor,line) {
         if(!line.trim() || !source.includes(comparable(line)))return;
         readSaved();
@@ -65,14 +54,14 @@ export function installStoryVoice(doc, {recordings, quoteScope}) {
           anchor.after(button);
           button.onclick = event => listen(event, false);
         }
-        bindings.set(button,{raw:message.mes,line});
+        bindings.set(button,{raw:message.mes,line,translation:translations.get(comparable(line))});
         let redo = replayButtons.get(button);
         if (saved.has(quoteKey(archive, message.name, line))) {
           if (!redo) {
             redo = doc.createElement('button');
             redo.type = 'button'; redo.className = 'yui-quote-speaker yui-quote-redo';
             redo.title = '重新生成并替换录音（使用语音额度）';
-            redo.setAttribute('aria-label', redo.title); redo.textContent = '↻';
+            redo.setAttribute('aria-label', redo.title); redo.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10a7.3 7.3 0 1 0 .1 4M19 5v5h-5"/></svg>';
             redo.onclick = event => listen(event, true);
             replayButtons.set(button, redo);
           }
@@ -90,7 +79,7 @@ export function installStoryVoice(doc, {recordings, quoteScope}) {
           try {
             const scope = await quoteScope();
             if (scope.signal.aborted || messageFor(floor) !== current) return;
-            await recordings.listen(scope.archive, current.name, data.line, {redo:replace, signal:scope.signal});
+            await recordings.listen(scope.archive, current.name, data.line, {redo:replace, signal:scope.signal, translation:data.translation});
           } catch (error) {
             if (win.toastr?.warning) win.toastr.warning(error.message); else win.alert(error.message);
           } finally {

@@ -114,6 +114,8 @@ try {
   await page.waitForFunction(()=>plays.length===3);
   assert.deepEqual(await page.evaluate(()=>plays),['1','2','1']);
   const redo=page.getByRole('button',{name:/重新生成并替换录音/});
+  await redo.nth(1).waitFor();
+  assert(await redo.nth(1).evaluate(b=>Math.abs(b.querySelector('svg').getBoundingClientRect().y-b.previousSibling.querySelector('svg').getBoundingClientRect().y)<1));
   await redo.nth(1).click();
   await page.waitForFunction(()=>plays.length===4);
   assert.deepEqual(await page.evaluate(()=>plays.at(-1)),'3');
@@ -127,22 +129,27 @@ try {
   await host.getByRole('button',{name:'▷ 3″'}).click();
   assert.deepEqual(await page.evaluate(()=>voiceCalls),[['voice1','早点睡。'],['voice1','到家了。'],['voice1','早点睡。'],['voice1','早点睡。'],['苏雨豪','早点睡。']]);
   await page.evaluate(()=>{
-    testCard.chat[0].mes='他回答：“好。”';
-    document.querySelector('.mes_text').innerHTML='<p>他回答：<q>“好。”</q></p>';
+    testCard.chat[0].mes='他回答：“Stay here.” *（你就待在这儿。）*';
+    testCard.chat.push({name:'苏雨豪',is_user:false,mes:'“早点睡。”（早些休息。）'});
+    document.querySelector('.mes_text').innerHTML='<p>他回答：<q>“Stay here.”</q> <em>（你就待在这儿。）</em></p>';
   });
   await speakers.first().click();
   assert.equal(await speakers.count(),1);
   await page.waitForFunction(()=>plays.length===6);
-  assert.deepEqual(await page.evaluate(()=>voiceCalls.at(-1)),['voice1','好。']);
+  assert.deepEqual(await page.evaluate(()=>voiceCalls.at(-1)),['voice1','Stay here.']);
   await page.evaluate(async()=>{
     window.testDirectory.render('me');
     await new Promise(resolve=>setTimeout(resolve,200));
     document.body.append(testDirectory.render('quote-collection'));
   });
   const library=page.locator('.quote-recordings');
-  await library.getByRole('button',{name:'播放：好。'}).waitFor();
+  await library.getByRole('button',{name:'播放：Stay here.'}).waitFor();
   assert.equal(await library.locator('article').count(),3);
-  await page.getByRole('searchbox',{name:'搜索台词或角色'}).fill('早点睡');
+  assert.equal(await library.locator('.quote-translation').count(),2);
+  await page.getByRole('searchbox',{name:'搜索台词或角色'}).fill('待在这儿');
+  assert.equal(await library.locator('article').count(),1);
+  assert.equal(await library.locator('.quote-translation').textContent(),'（你就待在这儿。）');
+  await page.getByRole('searchbox',{name:'搜索台词或角色'}).fill('早些休息');
   assert.equal(await library.locator('article').count(),1);
   await library.getByRole('button',{name:'播放：早点睡。'}).click();
   await page.waitForFunction(()=>plays.length===7);
@@ -161,8 +168,8 @@ try {
     const other=await lib.list(archive+'-different');
     await lib.listen(archive,'苏雨豪','早点睡。',{onlySaved:true,signal:new AbortController().signal});
     lib.dispose();
-    return {count:entries.length, other:other.length, bytes};
+    return {count:entries.length, other:other.length, bytes, translations:entries.map(e=>e.translation).filter(Boolean).sort()};
   },archive);
-  assert.deepEqual(persisted,{count:3,other:0,bytes:['3']});
+  assert.deepEqual(persisted,{count:3,other:0,bytes:['3'],translations:['（你就待在这儿。）','（早些休息。）']});
   console.log('PASS inline quotes, original audio playback, replacement, failure recovery, collection, search and reload');
 } finally {await browser.close();server.close();}

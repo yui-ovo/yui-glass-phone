@@ -1,4 +1,6 @@
-export function quoteCollection({base, el, button, library, archive, signal, notify}) {
+import { missingTranslations } from './quote-text.js';
+
+export function quoteCollection({base, el, button, library, archive, signal, notify, chat}) {
   const {wrap, scroll} = base('台词收藏', 'me');
   const search = el('input');
   search.type = 'search';
@@ -13,9 +15,10 @@ export function quoteCollection({base, el, button, library, archive, signal, not
     list.replaceChildren();
     const query = search.value.trim().toLowerCase();
     for (const entry of entries) {
-      if (!(entry.speaker + '\n' + entry.line).toLowerCase().includes(query)) continue;
+      if (!([entry.speaker, entry.line, entry.translation].join('\n')).toLowerCase().includes(query)) continue;
       const row = el('article', 'quote-recording'), copy = el('div');
       copy.append(el('small', '', entry.speaker), el('p', '', entry.line));
+      if (entry.translation) copy.append(el('p', 'quote-translation', entry.translation));
       const play = button('▶', async () => {
         library.prime();
         try {await library.listen(archive, entry.speaker, entry.line, {onlySaved:true, signal});}
@@ -35,6 +38,13 @@ export function quoteCollection({base, el, button, library, archive, signal, not
     try {
       const result = await library.list(archive);
       if (!active || version !== revision) return;
+      if (signal.aborted) return;
+      const updates = missingTranslations(result, chat);
+      if (updates.size) {
+        await library.fillTranslations(updates);
+        if (!active || signal.aborted || version !== revision) return;
+        for (const entry of result) if (updates.has(entry.key)) entry.translation = updates.get(entry.key);
+      }
       entries = result.sort((a,b) => b.savedAt - a.savedAt);
       render();
     } catch (error) {if (active) {status.hidden = false; status.textContent = error.message;}}
