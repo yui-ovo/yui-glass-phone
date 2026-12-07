@@ -1,59 +1,101 @@
 import { speak } from './media.js';
 import { stripReasoning } from './reasoning.js';
 
-export const storyVoiceKey = 'yui-glass-phone.story-voice.v1';
+const quotes = /“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"\n]+)"|«([^»]+)»|＂([^＂]+)＂/g;
+const skip = 'pre,code,a,button,input,textarea,select,[contenteditable=true],[hidden],[aria-hidden=true],.mes_reasoning,.yui-inline-thread,.yui-supplement,think,thinking,reasoning,options,status_board,yui_phone,yui_phone_reference_v1,script,style';
+const marks = new Map([['“','”'],['「','」'],['『','』'],['«','»'],['"','"'],['＂','＂']]);
+const comparable = text => text.replace(/[\s*_~\x60\\]/g,'');
 
-export function spokenLines(doc, raw) {
-  const visible = stripReasoning(raw).replace(/^`{3,}[^\n]*\n[\s\S]*?^`{3,}\s*$/gm,'')
-    .replace(/<!--[^]*?(?:-->|$)/g,'')
+function allowedText(raw) {
+  const clean = stripReasoning(raw)
+    .replace(/^\x60{3,}[^\n]*\n[\s\S]*?^\x60{3,}[ \t]*$/gm,'')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g,'')
     .replace(/<(yui_phone|yui_phone_reference_v1|options|status_board|script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,'');
-  const content = [...visible.matchAll(/<content\b[^>]*>([\s\S]*?)<\/content\s*>/gi)];
-  const text = (content.length ? content.map(m=>m[1]).join('\n') : visible).replace(/<[^>\n]+>/g,'');
-  // Decode quote entities without parsing arbitrary HTML or fetching embedded media.
-  const field = doc.createElement('textarea');
-  field.innerHTML = text.replace(/</g,'&lt;');
-  return [...field.value.matchAll(/“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"\n]+)"/g)]
-    .map(m=>m.slice(1).find(Boolean).trim()).filter(Boolean);
+  const parts = [...clean.matchAll(/<content\b[^>]*>([\s\S]*?)<\/content\s*>/gi)];
+  return comparable((parts.length ? parts.map(m=>m[1]).join('\n') : clean).replace(/<[^>\n]+>/g,'')
+    .replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
 }
 
 export function installStoryVoice(doc) {
-  const win=doc.defaultView;
+  const win=doc.defaultView, pending=new Set(), bindings=new WeakMap();
+  const style=doc.createElement('style');
+  style.textContent='.mes_text button.yui-quote-speaker{display:inline-flex;align-items:center;justify-content:center;vertical-align:-.12em;width:1.55em;height:1.45em;margin:0 .1em;padding:0;border:0;border-radius:.35em;background:transparent;color:inherit;opacity:.7;font:inherit;cursor:pointer;touch-action:manipulation}.yui-quote-speaker:focus-visible{outline:1px solid currentColor}.yui-quote-speaker svg{width:.94em;height:.94em;pointer-events:none}';
+  doc.head.append(style);
   let frame;
+  function messageFor(floor) {
+    const m=win.SillyTavern?.getContext()?.chat?.[floor.getAttribute('mesid')];
+    return m?.is_user===false && !m.is_system && !m.is_hidden && !m.hidden && !m.extra?.hidden && typeof m.mes==='string' ? m : null;
+  }
+  function decorate(floor) {
+    const area=floor.querySelector('.mes_text');
+    if(!area)return;
+    const message=messageFor(floor);
+    const remaining=new Set(area.querySelectorAll('.yui-quote-speaker'));
+    if(message && !floor.querySelector('.edit_textarea')){
+      const source=allowedText(message.mes);
+      function place(anchor,line) {
+        if(!line.trim() || !source.includes(comparable(line)))return;
+        let button=anchor.nextSibling;
+        if(bindings.has(button))remaining.delete(button);
+        else {
+          button=doc.createElement('button');button.type='button';button.className='yui-quote-speaker';
+          button.title='朗读这句台词';button.setAttribute('aria-label','朗读这句台词');
+          button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>';
+          anchor.after(button);
+          button.onclick=async event=>{
+            event.stopPropagation();
+            const data=bindings.get(button),current=messageFor(floor);
+            if(!current || current.mes!==data.raw || !button.isConnected || button.disabled)return;
+            button.disabled=true;
+            try {await speak(win,current.name,data.line);}
+            catch(error){if(win.toastr?.warning)win.toastr.warning(error.message);else win.alert(error.message);}
+            finally{button.disabled=false;}
+          };
+        }
+        bindings.set(button,{raw:message.mes,line});
+      }
+      // TT wraps its formatted dialogue in q, even when Markdown splits it across inline nodes.
+      for(const q of area.querySelectorAll('q')){
+        if(q.closest(skip)||q.parentElement.closest('q'))continue;
+        const text=q.textContent.trim(), line=marks.get(text[0])===text.at(-1)?text.slice(1,-1):text;
+        place(q,line);
+      }
+      // Themes may leave literal quotation marks as plain text instead.
+      const walker=doc.createTreeWalker(area,win.NodeFilter.SHOW_TEXT),nodes=[];
+      while(walker.nextNode())if(!walker.currentNode.parentElement.closest('q,'+skip))nodes.push(walker.currentNode);
+      for(const node of nodes){
+        for(const match of [...node.data.matchAll(quotes)].reverse()){
+          const line=match.slice(1).find(Boolean);
+          if(!source.includes(comparable(line)))continue;
+          const end=match.index+match[0].length;
+          if(end<node.length)node.splitText(end);
+          place(node,line);
+        }
+      }
+    }
+    for(const obsolete of remaining)obsolete.remove();
+  }
   function refresh() {
     frame=undefined;
-    if (win.localStorage.getItem(storyVoiceKey)!=='1') {
-      doc.querySelectorAll('.yui-story-voice').forEach(node=>node.remove());
-      return;
-    }
-    const ctx=win.SillyTavern?.getContext();
-    for (const floor of doc.querySelectorAll('#chat .mes[mesid]')) {
-      const content=floor.querySelector('.mes_text');
-      if (!content) continue;
-      const message=ctx?.chat?.[floor.getAttribute('mesid')], existing=floor.querySelector('.yui-story-voice');
-      if (!message || message.is_user!==false || message.is_system || message.is_hidden || message.extra?.hidden || typeof message.mes!=='string' || !/["“「『]/.test(message.mes)) { existing?.remove(); continue; }
-      if (existing) continue;
-      const button=doc.createElement('button');
-      button.type='button';button.className='yui-story-voice';button.textContent='▷ 听台词';
-      button.style.cssText='font:inherit;font-size:.78em;padding:.15em .5em;margin:.2em 0;cursor:pointer;color:inherit;background:transparent;border:0';
-      button.onclick=async()=>{
-        const current=win.SillyTavern?.getContext()?.chat?.[floor.getAttribute('mesid')];
-        if(!current || current.is_user!==false || current.is_system || current.is_hidden || current.extra?.hidden)return;
-        const lines=spokenLines(doc,current.mes);
-        if(!lines.length){button.textContent='这层没有可朗读的台词';return;}
-        button.disabled=true;
-        try {await speak(win,current.name,lines.join('\n'));button.textContent='▷ 听台词';}
-        catch(error){button.textContent=error.message;}
-        finally{button.disabled=false;}
-      };
-      content.after(button);
-    }
+    for(const floor of pending)if(floor.isConnected)decorate(floor);
+    pending.clear();
+    observer.takeRecords(); // Only our own synchronous insertions are pending here.
   }
-  function schedule(){if(frame===undefined)frame=win.requestAnimationFrame(refresh);}
+  function collect(element) {
+    const floor=element?.closest?.('#chat .mes[mesid]');
+    if(floor)pending.add(floor);
+    else element?.querySelectorAll?.('#chat .mes[mesid]').forEach(m=>pending.add(m));
+  }
   const observer=new win.MutationObserver(records=>{
-    if(records.some(r=>r.target.closest?.('#chat') || [...r.addedNodes].some(n=>n.id==='chat'||n.querySelector?.('#chat'))))schedule();
+    for(const r of records){
+      const parent=r.target.nodeType===1?r.target:r.target.parentElement;
+      const floor=parent?.closest('#chat .mes[mesid]');
+      if(floor)pending.add(floor);
+      else for(const node of r.addedNodes)collect(node);
+    }
+    if(pending.size && frame===undefined)frame=win.requestAnimationFrame(refresh);
   });
-  observer.observe(doc.body,{childList:true,subtree:true});
-  win.addEventListener('yui-story-voice-change',schedule);
-  schedule();
-  return ()=>{observer.disconnect();win.cancelAnimationFrame(frame);win.removeEventListener('yui-story-voice-change',schedule);doc.querySelectorAll('.yui-story-voice').forEach(node=>node.remove());};
+  observer.observe(doc.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['mesid','hidden','aria-hidden']});
+  collect(doc);refresh();
+  return ()=>{observer.disconnect();win.cancelAnimationFrame(frame);style.remove();doc.querySelectorAll('.yui-quote-speaker').forEach(b=>b.remove());};
 }
