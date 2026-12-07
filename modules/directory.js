@@ -1,3 +1,5 @@
+import { quoteCollection } from './quote-collection.js';
+import { createQuoteLibrary } from './quote-library.js';
 import { imageSettingsPage } from './image-api.js';
 import { requestLogPage } from './request-log.js';
 import { presetSettings } from './preset-editor.js';
@@ -23,6 +25,15 @@ import { clockDisplay } from './phone-clock.js';
 // All profile content uses textContent/value. HTML is reserved for fixed shell icons.
 export function createDirectory({ window: win, document: doc, navigate, icon, notify, onReplyState }) {
   const host = createProfileHost(win);
+  const recordings = createQuoteLibrary(win);
+  let scopePromise;
+  function quoteScope() {
+    const signal = controller.signal;
+    return scopePromise ||= Promise.resolve(session || host.load(signal)).then(source => {
+      host.assertSession(source, signal);
+      return {archive:JSON.stringify([source.account, source.snapshot.locator]), signal};
+    }).catch(error => {if (!signal.aborted) scopePromise = undefined; throw error;});
+  }
   const messenger = createMessenger(win, host, onReplyState);
   const friendBridge=createFriendBridge(win,host,notify);
   const storyBridge = createStoryBridge(win, host, notify, () => {if(session)return messenger.refresh();});
@@ -303,6 +314,12 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       if (loadError) scroll.append(button('重新读取', () => { loadError = ''; void load(); navigate(route, false, true); }));
       else void load(); return wrap;
     }
+    if (target === 'quote-collection') {
+      const archive = JSON.stringify([session.account, session.snapshot.locator]);
+      const view = quoteCollection({base, el, button, library:recordings, archive, signal:controller.signal, notify});
+      clearMessageView = view.dispose;
+      return view.wrap;
+    }
     if(target==='friends'){const view=friendPage({win,host,session,signal:controller.signal,base,el,button,go,onSaved:()=>friendBridge.clear()});editor=view.editor;return view.wrap;}
     if (target === 'details') return editorPage();
     if (target === 'clock-settings' || target === 'supplement-settings') {const view=storySettings({win,host,session,signal:controller.signal,base,el,button,bridge:storyBridge,kind:target==='clock-settings'?'clock':'supplement'});editor=view.editor;return view.wrap;}
@@ -353,7 +370,7 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       scroll.classList.add('me-page');
       const groups = [
         [['钱包', null, 'wallet']],
-        [['收藏', null, 'bookmark'], ['相册', null, 'image'], ['朋友圈', 'moments', 'moments']],
+        [['台词收藏', 'quote-collection', 'bookmark'], ['相册', null, 'image'], ['朋友圈', 'moments', 'moments']],
         [['设置', 'settings', 'settings']],
       ];
       for (const entries of groups) {
@@ -392,16 +409,17 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
     return wrap;
   }
   const unsubscribe = host.subscribe(() => {
+    scopePromise = undefined; recordings.stop();
     const hadDraft = editor?.dirty() || messenger.dirty(); clearEditor(); clearMessageView?.(); clearMessageView = undefined; messenger.reset(); controller.abort(); controller = new AbortController(); generation++; session = undefined; selected = undefined; loading = false; loadError = '';
     if (['chat', 'contact-card', 'delete-person', 'restore-person', 'details', 'new-card', 'new-card-extra', 'new-manual', 'self'].includes(route)) route = 'people';
     win.dispatchEvent(new win.Event('yui-phone-profiles-changed'));
     navigate(route, false, true);
     notify(hadDraft ? '聊天已切换，未保存修改已取消' : '已切换到当前存档');
   });
-  return { render, inlineAssets, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['friends','clock-settings','supplement-settings','preset-settings', 'request-log', 'image-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
+  return { render, inlineAssets, recordings, quoteScope, setRoute(target){route=target;}, clock(){if(!session&&!loading&&!loadError)void load();return session?clockDisplay(win,session.book):{time:'--:--',date:loadError?'剧情时间暂不可读取':'正在读取剧情时间',note:loadError||''};}, handles: target => ['quote-collection','friends','clock-settings','supplement-settings','preset-settings', 'request-log', 'image-settings', 'ai-settings', 'messages', 'contacts', 'moments', 'me', 'people', 'add', 'new-card', 'new-card-extra', 'new-manual', 'chat', 'contact-card', 'deleted-people', 'delete-person', 'restore-person', 'details', 'self'].includes(target),
     suspend() { editor?.suspend?.(); },
     dirty: () => !!editor?.dirty() || messenger.dirty(),
     leave(force = false) { if (!force && editor?.saving()) { notify('正在保存，请稍候'); return false; } if (!force && editor?.dirty() && !win.confirm('资料尚未保存，放弃修改并离开？')) return false; clearEditor(); clearMessageView?.(); clearMessageView = undefined; return true; },
-    dispose() { dead = true; generation++; clearEditor(); clearMessageView?.(); storyBridge.dispose(); friendBridge.dispose(); messenger.reset(); controller.abort(); unsubscribe(); host.dispose(); },
+    dispose() { recordings.dispose(); dead = true; generation++; clearEditor(); clearMessageView?.(); storyBridge.dispose(); friendBridge.dispose(); messenger.reset(); controller.abort(); unsubscribe(); host.dispose(); },
   };
 }

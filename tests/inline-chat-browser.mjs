@@ -17,6 +17,17 @@ try {
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const page=await browser.newPage({viewport:{width:320,height:540}});
   await page.route('**/api/users/me',route=>route.fulfill({json:{handle:'test'}}));
+  await page.route('**/scripts/extensions/tts/minimax.js', route => route.fulfill({contentType:'text/javascript',body:`
+    export class MiniMaxTtsProvider {
+      defaultSettings = {format:'mp3', model:'test', customVoices:[]};
+      async getVoice(name) { return {voice_id:name}; }
+      async generateTts(line, voice) {
+        voiceCalls.push([voice, line]);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        if (window.failGeneration) throw Error('重录失败');
+        return new Response(new Blob([String(voiceCalls.length)], {type:'audio/mpeg'}));
+      }
+    }`}));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.evaluate(async()=>{
     document.body.innerHTML='<div id="chat"><section class="mes_text"><p>手机亮了一下。</p><pre><code></code></pre><p>她收起了手机。</p></section></div>';
@@ -57,6 +68,7 @@ try {
     const {createDirectory}=await import('/modules/directory.js');
     const {installInlineChat}=await import('/modules/inline-chat.js');
     const directory=createDirectory({window,document,navigate(){},notify(){},icon:()=>''});
+    window.testDirectory=directory;
     window.testCard=ctx;
     window.floor=receiver=>{const pre=document.createElement('pre'),code=document.createElement('code');code.textContent='Yui私聊|沈子泓|'+receiver+'\n22:10|沈子泓|文字|别忘了球拍\n22:11|沈子泓|文字|记得集合';pre.append(code);document.querySelector('.mes_text').replaceChildren(pre);};
     floor('十二月的雨');
@@ -74,14 +86,19 @@ try {
   await page.evaluate(async()=>{
     const {installStoryVoice}=await import('/modules/story-voice.js');
     const raw='<think>“内部”</think><content>他看着我：“到家了。”<br>“早点睡。” 再问「明天见？」</content><options>“选项”</options>';
-    window.voiceCalls=[];
+    window.voiceCalls=[]; window.plays=[];
+    HTMLMediaElement.prototype.play = async function () {
+      if (this.src.startsWith('blob:')) plays.push(await (await fetch(this.src)).text());
+    };
+    window.toastr={warning:message=>window.voiceError=message};
+    testCard.extensionSettings={tts:{enabled:true,currentProvider:'MiniMax',MiniMax:{voiceMap:{'苏雨豪':'voice1'}}}};
     testCard.chat=[{name:'苏雨豪',is_user:false,mes:raw}];
     testCard.SlashCommandParser={commands:{speak:{callback:async(args,text)=>voiceCalls.push([args.voice,text])}}};
     const floor=document.createElement('div');floor.className='mes';floor.setAttribute('mesid','0');
     floor.innerHTML='<div class="mes_text"><p><q>“到<strong>家</strong>了。”</q><br>“早点睡。” 再问「明天见？」</p><options><q>“选项”</q></options><pre><code></code></pre></div>';
     floor.querySelector('code').textContent='Yui私聊|沈子泓|苏雨豪\n21:00|苏雨豪|语音|3|早点睡。';
     document.querySelector('#chat').replaceChildren(floor);
-    window.stopVoice=installStoryVoice(document);
+    window.stopVoice=installStoryVoice(document, testDirectory);
   });
   const speakers=page.getByRole('button',{name:'朗读这句台词',exact:true});
   await speakers.nth(2).waitFor();
@@ -89,17 +106,63 @@ try {
   assert.deepEqual(await page.evaluate(()=>voiceCalls),[]);
   assert.equal(await speakers.first().evaluate(button=>button.previousSibling.tagName),'Q');
   await speakers.nth(1).click();
+  await page.waitForFunction(()=>plays.length===1 || window.voiceError);
+  assert.equal(await page.evaluate(()=>window.voiceError),undefined);
   await speakers.first().click();
+  await page.waitForFunction(()=>plays.length===2);
+  await speakers.nth(1).click();
+  await page.waitForFunction(()=>plays.length===3);
+  assert.deepEqual(await page.evaluate(()=>plays),['1','2','1']);
+  const redo=page.getByRole('button',{name:/重新生成并替换录音/});
+  await redo.nth(1).click();
+  await page.waitForFunction(()=>plays.length===4);
+  assert.deepEqual(await page.evaluate(()=>plays.at(-1)),'3');
+  await page.evaluate(()=>window.failGeneration=true);
+  await redo.nth(1).click();
+  await page.waitForFunction(()=>window.voiceError==='重录失败');
+  await speakers.nth(1).click();
+  await page.waitForFunction(()=>plays.length===5);
+  assert.equal(await page.evaluate(()=>plays.at(-1)),'3');
+  await page.evaluate(()=>window.failGeneration=false);
   await host.getByRole('button',{name:'▷ 3″'}).click();
-  assert.deepEqual(await page.evaluate(()=>voiceCalls),[['苏雨豪','早点睡。'],['苏雨豪','到家了。'],['苏雨豪','早点睡。']]);
+  assert.deepEqual(await page.evaluate(()=>voiceCalls),[['voice1','早点睡。'],['voice1','到家了。'],['voice1','早点睡。'],['voice1','早点睡。'],['苏雨豪','早点睡。']]);
   await page.evaluate(()=>{
     testCard.chat[0].mes='他回答：“好。”';
     document.querySelector('.mes_text').innerHTML='<p>他回答：<q>“好。”</q></p>';
   });
   await speakers.first().click();
   assert.equal(await speakers.count(),1);
-  assert.deepEqual(await page.evaluate(()=>voiceCalls.at(-1)),['苏雨豪','好。']);
+  await page.waitForFunction(()=>plays.length===6);
+  assert.deepEqual(await page.evaluate(()=>voiceCalls.at(-1)),['voice1','好。']);
+  await page.evaluate(async()=>{
+    window.testDirectory.render('me');
+    await new Promise(resolve=>setTimeout(resolve,200));
+    document.body.append(testDirectory.render('quote-collection'));
+  });
+  const library=page.locator('.quote-recordings');
+  await library.getByRole('button',{name:'播放：好。'}).waitFor();
+  assert.equal(await library.locator('article').count(),3);
+  await page.getByRole('searchbox',{name:'搜索台词或角色'}).fill('早点睡');
+  assert.equal(await library.locator('article').count(),1);
+  await library.getByRole('button',{name:'播放：早点睡。'}).click();
+  await page.waitForFunction(()=>plays.length===7);
+  assert.equal(await page.evaluate(()=>plays.at(-1)),'3');
+  assert.equal(await page.evaluate(()=>voiceCalls.length),6);
   await page.evaluate(()=>stopVoice());
   assert.equal(await speakers.count(),0);
-  console.log('PASS inline display, quote, sides, width, floor replacement and restoration');
+  const archive=await page.evaluate(async()=>(await testDirectory.quoteScope()).archive);
+  await page.reload();
+  const persisted=await page.evaluate(async archive=>{
+    const {createQuoteLibrary}=await import('/modules/quote-library.js');
+    const lib=createQuoteLibrary(window);
+    const bytes=[];
+    HTMLMediaElement.prototype.play=async function(){bytes.push(await (await fetch(this.src)).text());};
+    const entries=await lib.list(archive);
+    const other=await lib.list(archive+'-different');
+    await lib.listen(archive,'苏雨豪','早点睡。',{onlySaved:true,signal:new AbortController().signal});
+    lib.dispose();
+    return {count:entries.length, other:other.length, bytes};
+  },archive);
+  assert.deepEqual(persisted,{count:3,other:0,bytes:['3']});
+  console.log('PASS inline quotes, original audio playback, replacement, failure recovery, collection, search and reload');
 } finally {await browser.close();server.close();}

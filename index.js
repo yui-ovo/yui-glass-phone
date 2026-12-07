@@ -7,7 +7,7 @@ import { installInlineChat } from './modules/inline-chat.js';
 import { ttReady, ttHost, ttFrame } from './modules/host.js';
 import { installLauncher } from './modules/launcher.js';
 import { createReplyIsland } from './modules/reply-island.js';
-const VERSION = "0.26.1";
+const VERSION = "0.27.0";
 const HOST_ID = 'yui-glass-phone';
 const stylesheet = new URL('./style.css?v=0.25.2', import.meta.url).href;
 const icons = {
@@ -326,7 +326,7 @@ function mount() {
     navigate(target, focus, force);
   }, icon, notify: toast });
   if (document.documentElement.dataset.yuiPreview !== 'true') void syncBook();
-  const removeStoryVoice = installStoryVoice(document);
+  const removeStoryVoice = installStoryVoice(document, directory);
   const removeInlineChat = installInlineChat(document, stylesheet, directory.inlineAssets);
   const removeRefresh = installUpdateRefresh({ version: VERSION, manifestUrl: new URL('./manifest.json', import.meta.url).href,
     canReload: () => !directory.dirty(), onDeferred: () => toast('更新已就绪，请先处理未保存的资料或消息，再关闭扩展管理器刷新') });

@@ -1,4 +1,4 @@
-import { speak } from './media.js';
+import { quoteKey } from './quote-library.js';
 import { stripReasoning } from './reasoning.js';
 
 const quotes = /“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"\n]+)"|«([^»]+)»|＂([^＂]+)＂/g;
@@ -16,12 +16,32 @@ function allowedText(raw) {
     .replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
 }
 
-export function installStoryVoice(doc) {
+export function installStoryVoice(doc, {recordings, quoteScope}) {
   const win=doc.defaultView, pending=new Set(), bindings=new WeakMap();
   const style=doc.createElement('style');
   style.textContent='.mes_text button.yui-quote-speaker{display:inline-flex;align-items:center;justify-content:center;vertical-align:-.12em;width:1.55em;height:1.45em;margin:0 .1em;padding:0;border:0;border-radius:.35em;background:transparent;color:inherit;opacity:.7;font:inherit;cursor:pointer;touch-action:manipulation}.yui-quote-speaker:focus-visible{outline:1px solid currentColor}.yui-quote-speaker svg{width:.94em;height:.94em;pointer-events:none}';
   doc.head.append(style);
-  let frame;
+  let frame, archive, scopeRequest, stopped = false;
+  const saved = new Set();
+  const replayButtons = new WeakMap();
+  function repaint() { collect(doc); if (pending.size && frame === undefined) frame = win.requestAnimationFrame(refresh); }
+  function readSaved() {
+    if (scopeRequest) return;
+    const request = quoteScope();
+    scopeRequest = request;
+    void request.then(async scope => {
+      const entries = await recordings.list(scope.archive);
+      if (stopped || scope.signal.aborted || scopeRequest !== request) return;
+      archive = scope.archive;
+      for (const entry of entries) saved.add(entry.key);
+      repaint();
+    }).catch(() => {if (scopeRequest === request) scopeRequest = undefined;});
+  }
+  function archiveChanged() {scopeRequest = undefined; archive = undefined; saved.clear(); repaint();}
+  win.addEventListener('yui-phone-profiles-changed', archiveChanged);
+  const unsubscribe = recordings.subscribe(entry => {
+    if (entry.archive === archive) {saved.add(entry.key); repaint();}
+  });
   function messageFor(floor) {
     const m=win.SillyTavern?.getContext()?.chat?.[floor.getAttribute('mesid')];
     return m?.is_user===false && !m.is_system && !m.is_hidden && !m.hidden && !m.extra?.hidden && typeof m.mes==='string' ? m : null;
@@ -35,6 +55,7 @@ export function installStoryVoice(doc) {
       const source=allowedText(message.mes);
       function place(anchor,line) {
         if(!line.trim() || !source.includes(comparable(line)))return;
+        readSaved();
         let button=anchor.nextSibling;
         if(bindings.has(button))remaining.delete(button);
         else {
@@ -42,17 +63,41 @@ export function installStoryVoice(doc) {
           button.title='朗读这句台词';button.setAttribute('aria-label','朗读这句台词');
           button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>';
           anchor.after(button);
-          button.onclick=async event=>{
-            event.stopPropagation();
-            const data=bindings.get(button),current=messageFor(floor);
-            if(!current || current.mes!==data.raw || !button.isConnected || button.disabled)return;
-            button.disabled=true;
-            try {await speak(win,current.name,data.line);}
-            catch(error){if(win.toastr?.warning)win.toastr.warning(error.message);else win.alert(error.message);}
-            finally{button.disabled=false;}
-          };
+          button.onclick = event => listen(event, false);
         }
         bindings.set(button,{raw:message.mes,line});
+        let redo = replayButtons.get(button);
+        if (saved.has(quoteKey(archive, message.name, line))) {
+          if (!redo) {
+            redo = doc.createElement('button');
+            redo.type = 'button'; redo.className = 'yui-quote-speaker yui-quote-redo';
+            redo.title = '重新生成并替换录音（使用语音额度）';
+            redo.setAttribute('aria-label', redo.title); redo.textContent = '↻';
+            redo.onclick = event => listen(event, true);
+            replayButtons.set(button, redo);
+          }
+          if (button.nextSibling !== redo) button.after(redo);
+          remaining.delete(redo);
+        }
+        async function listen(event, replace) {
+          event.stopPropagation();
+          const data = bindings.get(button), current = messageFor(floor);
+          if (!current || current.mes !== data.raw || !button.isConnected || button.disabled) return;
+          recordings.prime();
+          button.disabled = true;
+          const refreshButton = replayButtons.get(button);
+          if (refreshButton) refreshButton.disabled = true;
+          try {
+            const scope = await quoteScope();
+            if (scope.signal.aborted || messageFor(floor) !== current) return;
+            await recordings.listen(scope.archive, current.name, data.line, {redo:replace, signal:scope.signal});
+          } catch (error) {
+            if (win.toastr?.warning) win.toastr.warning(error.message); else win.alert(error.message);
+          } finally {
+            button.disabled = false;
+            if (refreshButton) refreshButton.disabled = false;
+          }
+        }
       }
       // TT wraps its formatted dialogue in q, even when Markdown splits it across inline nodes.
       for(const q of area.querySelectorAll('q')){
@@ -97,5 +142,5 @@ export function installStoryVoice(doc) {
   });
   observer.observe(doc.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['mesid','hidden','aria-hidden']});
   collect(doc);refresh();
-  return ()=>{observer.disconnect();win.cancelAnimationFrame(frame);style.remove();doc.querySelectorAll('.yui-quote-speaker').forEach(b=>b.remove());};
+  return ()=>{stopped = true; unsubscribe(); win.removeEventListener('yui-phone-profiles-changed', archiveChanged); observer.disconnect();win.cancelAnimationFrame(frame);style.remove();doc.querySelectorAll('.yui-quote-speaker').forEach(b=>b.remove());};
 }
