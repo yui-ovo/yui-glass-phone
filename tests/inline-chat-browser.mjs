@@ -8,6 +8,7 @@ const browser=await engine.launch({headless:true,...(process.env.BROWSER_EXECUTA
 const server=createServer(async(req,res)=>{
   const pathname=new URL(req.url,'http://local').pathname;
   const files={'/':'preview.html','/style.css':'style.css','/modules/inline-chat.js':'modules/inline-chat.js','/modules/inline-identity.js':'modules/inline-identity.js'};
+  if(/^\/modules\/[\w-]+\.js$/.test(pathname))files[pathname]=pathname.slice(1);
   if(!files[pathname]){res.writeHead(404).end();return;}
   res.setHeader('Content-Type',pathname==='/'?'text/html':pathname.endsWith('.css')?'text/css':'text/javascript');
   res.end(await readFile(new URL('../'+files[pathname],import.meta.url)));
@@ -15,6 +16,7 @@ const server=createServer(async(req,res)=>{
 try {
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const page=await browser.newPage({viewport:{width:320,height:540}});
+  await page.route('**/api/users/me',route=>route.fulfill({json:{handle:'test'}}));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.evaluate(async()=>{
     document.body.innerHTML='<div id="chat"><section class="mes_text"><p>手机亮了一下。</p><pre><code></code></pre><p>她收起了手机。</p></section></div>';
@@ -37,9 +39,11 @@ try {
   assert.deepEqual(await page.locator('.mes_text p').allTextContents(),['手机亮了一下。','她收起了手机。']);
   await page.evaluate(()=>document.querySelector('.mes_text').innerHTML='<pre><code>Yui私聊|阿宁|小林\n21:33|阿宁|转账|5.20|车费</code></pre>');
   await host.locator('.self.transfer-bubble').waitFor();
-  assert.equal(await host.locator('header').textContent(),'云 · 海');
+  assert.equal(await host.locator('header').count(),0);
+  assert.equal(await host.locator('.avatar').getAttribute('title'),'云');
+  assert(await host.locator('section').evaluate(el=>{const s=getComputedStyle(el);return s.backgroundImage==='none'&&s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.borderTopWidth==='0px'&&s.paddingLeft==='0px';}));
   await page.evaluate(()=>{phoneBook.people[0].nickname='青云';dispatchEvent(new Event('yui-phone-profiles-changed'));});
-  await page.waitForFunction(()=>document.querySelector('.yui-inline-thread')?.shadowRoot?.querySelector('header')?.textContent==='青云 · 海');
+  await page.waitForFunction(()=>document.querySelector('.yui-inline-thread')?.shadowRoot?.querySelector('.avatar')?.title==='青云');
   assert.equal(await host.locator('.transfer-amount').textContent(),'¥5.20');
   await page.evaluate(()=>document.querySelector('.mes_text').innerHTML='<pre><code>Yui私聊|小如|阿宁\n21:34|阿宁|表情|猫猫点头\n21:35|小如|表情|没找到</code></pre>');
   await host.locator('.sticker-bubble img[alt="猫猫点头"]').waitFor();
@@ -47,5 +51,25 @@ try {
   await page.evaluate(()=>restore());
   assert.equal(await host.count(),0);
   assert((await page.locator('pre code').textContent()).includes('猫猫点头'));
+  await page.evaluate(async()=>{
+    const ctx={chatId:'test-inline',characterId:0,name1:'玩家',characters:[{name:'苏雨豪',avatar:'su.png'}],chatMetadata:{},eventSource:{on(){},removeListener(){}},eventTypes:{CHAT_CHANGED:'changed'},getRequestHeaders:()=>({})};
+    window.SillyTavern={getContext:()=>ctx};
+    const {createDirectory}=await import('/modules/directory.js');
+    const {installInlineChat}=await import('/modules/inline-chat.js');
+    const directory=createDirectory({window,document,navigate(){},notify(){},icon:()=>''});
+    window.testCard=ctx;
+    window.floor=receiver=>{const pre=document.createElement('pre'),code=document.createElement('code');code.textContent='Yui私聊|沈子泓|'+receiver+'\n22:10|沈子泓|文字|别忘了球拍\n22:11|沈子泓|文字|记得集合';pre.append(code);document.querySelector('.mes_text').replaceChildren(pre);};
+    floor('十二月的雨');
+    window.finish=installInlineChat(document,'/style.css',directory.inlineAssets);
+  });
+  await host.getByRole('button',{name:/沈子泓/}).first().waitFor();
+  await host.getByRole('button',{name:/沈子泓/}).first().click();
+  await host.locator('.sp-message-cv2:not(.self)').first().waitFor();
+  assert.equal(await host.locator('.sp-message-cv2.self').count(),0);
+  await page.evaluate(()=>floor('十二月的雨'));
+  await host.locator('.sp-message-cv2:not(.self)').first().waitFor();
+  await page.evaluate(()=>floor('苏雨豪'));
+  await host.locator('.sp-message-cv2:not(.self)').first().waitFor();
+  assert.equal(await host.locator('button.side-toggle').count(),0);
   console.log('PASS inline display, quote, sides, width, floor replacement and restoration');
 } finally {await browser.close();server.close();}

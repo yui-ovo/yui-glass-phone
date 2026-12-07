@@ -10,7 +10,7 @@ export function createFriendBridge(win,profiles,notify=()=>{}){
   reset();const ticket=epoch,signal=controller.signal;
   const normal = type === undefined || type === 'normal';
   if(dead||dryRun||(!normal && !['swipe','regenerate','continue'].includes(type))||options.automatic_trigger||options.quiet_prompt||options.agentResume||!profiles.valid())return;
-  try{const session=await profiles.load(signal);profiles.assertSession(session,signal);if(dead||ticket!==epoch)return;const identity=inlineIdentityPrompt(session.book,ctx()?.name1);
+  try{const session=await profiles.load(signal);profiles.assertSession(session,signal);if(dead||ticket!==epoch)return;const identity=inlineIdentityPrompt(session.book,ctx()?.name1,session.snapshot?.source);
    if(identity)ctx()?.setExtensionPrompt?.(IDENTITY_KEY,identity,1,0,false,0);
    if(!normal)return;
    const prompt=friendPrompt(session.book);if(!prompt)return;

@@ -36,6 +36,13 @@ test('viewpoint controls labels, sides and identity even after renaming a profil
   assert.equal(view('林钰如','周树生').label('周树生'),'我的同桌');
   assert.equal(view('@a','@b').label('@a'),'海盐');
   assert.equal(view('@a','@b').label('@b'),'早八');
+  const card={name:'卡标题',avatarFile:'active.png'};
+  actor.source={kind:'card',avatarFile:'active.png'};
+  assert.equal(inlineView(book,{right:'秦远',left:'海盐'},'林钰如',card).right,'海盐');
+  assert.equal(inlineView(book,{right:'@a',left:'@self'},'林钰如',card).right,'@self');
+  assert.equal(inlineView(book,{right:'路人',left:'@b'},'林钰如',card).knownViewpoint,false);
+  assert.equal(inlineView(book,{right:'路人',left:'卡标题'},'林钰如',card).right,'卡标题');
+  assert(inlineIdentityPrompt(book,'林钰如',card).includes('"当前角色卡标识":"@a"'));
   actor.nickname='十一';actor.account='new_salt';
   assert.equal(view('@a','@b').label('@a'),'十一');
   assert.equal(resolveParticipant(book,'NEW_SALT'),actor);

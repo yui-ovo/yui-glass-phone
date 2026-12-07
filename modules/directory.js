@@ -73,7 +73,25 @@ export function createDirectory({ window: win, document: doc, navigate, icon, no
       const library = await snapshot;
       if (!signal.aborted) return matchInlineSticker(source.book, library, sender, description, personaName);
     }
-    return {avatar: findAvatar, sticker, view: thread => inlineView(source.book, thread, personaName)};
+    function view(thread) {
+      const result = inlineView(source.book, thread, personaName, source.snapshot.source);
+      if (result.knownViewpoint) return result;
+      const participants = [thread.left, thread.right].sort();
+      const key = 'yui-glass-phone.inline-side.v1:' + JSON.stringify([source.account, source.snapshot.locator, ...participants]);
+      try {
+        const saved = win.localStorage.getItem(key);
+        if (participants.includes(saved)) result.right = saved;
+      } catch { /* Keep the heading order if local storage is unavailable. */ }
+      result.swap = () => {
+        try {
+          host.assertSession(source, signal);
+          win.localStorage.setItem(key, participants.find(id => id !== result.right));
+          win.dispatchEvent(new win.Event('yui-phone-profiles-changed'));
+        } catch (error) { notify('气泡位置未保存：' + error.message); }
+      };
+      return result;
+    }
+    return {avatar: findAvatar, sticker, view};
   }
   const relationship = p => p.relation.friend ? '已是好友' : p.relation.known ? '认识但未加好友' : '尚不认识';
   function empty(scroll, text) { scroll.append(el('p', 'directory-empty', text)); }

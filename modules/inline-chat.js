@@ -27,7 +27,7 @@ export function parseInlineChat(raw) {
 function renderThread(host, thread, stylesheet, assets) {
   const doc = host.ownerDocument;
   const view = assets?.view?.(thread);
-  const right = view?.right ?? thread.right;
+  const right = view?.right ?? (thread.left === '@self' ? thread.left : thread.right);
   const left = right === thread.right ? thread.left : thread.right;
   const label = key => view?.label(key) ?? (key.startsWith('@') ? '未知联系人' : key);
   const node = (tag, cls, text) => {
@@ -41,9 +41,9 @@ function renderThread(host, thread, stylesheet, assets) {
   link.rel = 'stylesheet';
   link.href = stylesheet;
   const layout = doc.createElement('style');
-  layout.textContent = ':host { all:initial; display:block; position:static; pointer-events:auto; color-scheme:dark; font:12px/1.5 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif; color:#eeeaf3; margin:10px 0; } .thread { box-sizing:border-box; width:min(100%,390px); margin:0 auto; padding:12px; border:1px solid #ffffff18; border-radius:16px; background:linear-gradient(135deg,#383840,#27272f); } .thread header { margin:0 0 10px; font-size:11px; color:#bbb5c4; text-align:center; overflow-wrap:anywhere; } .thread .sp-message-cv2 { margin:8px 0; } .thread .avatar img { object-fit:cover; width:100%; height:100%; } .thread .transfer-bubble { cursor:default; min-width:0; } .thread .sp-message-bubble-cv2 { overflow-wrap:anywhere; user-select:text; }';
+  layout.textContent = ':host { all:initial; display:block; position:static; pointer-events:auto; color-scheme:dark; font:12px/1.5 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif; color:#eeeaf3; margin:10px 0; } .thread { box-sizing:border-box; width:100%; margin:0; padding:0; } .thread .side-toggle { display:inline-flex; flex:none; appearance:none; background:transparent; border:0; padding:0; margin:0; border-radius:50%; cursor:pointer; } .thread .sp-message-cv2 { margin:8px 0; } .thread .avatar img { position:absolute; inset:0; object-fit:cover; width:100%; height:100%; } .thread .transfer-bubble { cursor:default; min-width:0; } .thread .sp-message-bubble-cv2 { overflow-wrap:anywhere; user-select:text; }';
   const section = node('section','thread page-chat real-messages');
-  section.append(node('header','',label(right)+' · '+label(left)));
+  section.setAttribute('aria-label',label(right)+'与'+label(left)+'的私聊');
   for (const {time,sender,type,values:[first,second]} of thread.messages) {
     if (type === '提示') {
       const line = node('div','sp-system-row-cv2');
@@ -76,7 +76,17 @@ function renderThread(host, thread, stylesheet, assets) {
       main.append(node('div','message-quote',key ? label(key)+second.slice(key.length) : second));
     }
     main.append(node('time','message-saved-time',time));
-    if (outgoing) row.append(main,avatar); else row.append(avatar,main);
+    let portrait = avatar;
+    if (view?.swap) {
+      portrait = node('button','side-toggle');
+      portrait.type = 'button';
+      portrait.title = name + ' · 切换这段私聊的左右位置';
+      portrait.setAttribute('aria-label', portrait.title);
+      portrait.addEventListener('click', view.swap);
+      portrait.append(avatar);
+    }
+    row.setAttribute('aria-label',name+'，'+time);
+    if (outgoing) row.append(main,portrait); else row.append(portrait,main);
     section.append(row);
   }
   shadow.append(link,layout,section);

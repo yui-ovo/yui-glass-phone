@@ -6,7 +6,7 @@ import { installInlineChat } from './modules/inline-chat.js';
 import { ttReady, ttHost, ttFrame } from './modules/host.js';
 import { installLauncher } from './modules/launcher.js';
 import { createReplyIsland } from './modules/reply-island.js';
-const VERSION = "0.25.2";
+const VERSION = "0.25.5";
 const HOST_ID = 'yui-glass-phone';
 const stylesheet = new URL('./style.css?v=0.25.2', import.meta.url).href;
 const icons = {

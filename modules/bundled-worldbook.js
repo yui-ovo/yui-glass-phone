@@ -3,8 +3,8 @@ import { record, sameJson } from './contacts.js';
 const bookName = '灰玻璃小手机·正文气泡世界书';
 const oldNames = ['yui-inline-chat-worldbook', 'Yui · 灰玻璃小手机正文气泡'];
 const marker = 'yui_glass_phone_inline';
-// Fingerprints of the official paragraphs shipped in 0.18.0, 0.18.1 and 0.19.0.
-const legacyHashes = new Set([297976068, 1688060584, 3105244732]);
+// Known official paragraphs from manually imported copies.
+const legacyHashes = new Set([297976068, 1688060584, 3105244732, 1984719086]);
 function legacyPrefix(content) {
   const end = '每段最多60条。';
   const index = content.indexOf(end);
